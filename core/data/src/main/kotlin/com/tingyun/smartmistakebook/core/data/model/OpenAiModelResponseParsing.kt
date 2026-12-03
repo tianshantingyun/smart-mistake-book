@@ -36,8 +36,9 @@ internal fun String.unwrapJsonFence(): String {
 internal fun JsonObject.array(name: String): JsonArray =
     this[name] as? JsonArray ?: JsonArray(emptyList())
 
-internal fun JsonObject.optionalArray(name: String): JsonArray {
+internal fun JsonObject.optionalArray(name: String, allowNull: Boolean = false): JsonArray {
     val value = this[name] ?: return JsonArray(emptyList())
+    if (allowNull && value == kotlinx.serialization.json.JsonNull) return JsonArray(emptyList())
     return value as? JsonArray ?: throw InvalidModelResponseException()
 }
 

@@ -11,6 +11,26 @@ class DetailedSolutionProtocolTest {
     private val input = DetailedSolutionInput(FrozenExportQuestion(1, "entry", SolutionBasis("rev", solutionQuestionSha256(question, emptyList())), question))
     private val wire = """{"finalAnswerMarkdown":"2","steps":[{"type":"paragraph","markdown":"1+1=2"}]}"""
 
+    @Test fun declaredCalculatorIsCallableUntilTheLastRoundAndResultsReachTheAnswerPrompt() {
+        val current = input.copy(toolDeclarations = listOf(TutorToolName.RUN_JAVASCRIPT))
+        assertEquals(setOf(TutorToolName.RUN_JAVASCRIPT), TutorCapabilitySnapshot.forRound(current).tools)
+        assertTrue(TutorCapabilitySnapshot.forRound(current).localActions.isEmpty())
+        assertTrue(OpenAiModelProtocol.declaresNativeTools(current))
+        val tool = parseObject("""{"toolRequests":[{"tool":"RUN_JAVASCRIPT","terms":[],"rationale":"核验加法","script":"return 1+1;"}]}""")
+        val call = OpenAiModelTaskAdapters.parse(tool, current, "model") as TutorToolRequestsOutput
+        assertEquals("return 1+1;", call.calls.single().script)
+        val outcome = TutorToolOutcome(TutorToolName.RUN_JAVASCRIPT, true, "验算已完成", dataJson = "2")
+        val last = current.copy(toolRoundResults = (1..TutorToolRoundResult.MAX_TOOL_ROUNDS).map {
+            TutorToolRoundResult(it, listOf(outcome))
+        })
+        assertFalse(OpenAiModelProtocol.declaresNativeTools(last))
+        val prompt = OpenAiModelTaskAdapters.prompt(last)
+        assertTrue(prompt.contains("dataJson=2"))
+        assertFalse(prompt.contains("可调用 RUN_JAVASCRIPT"))
+        val answer = parseObject(wire.dropLast(1) + ""","toolRequests":[]}""")
+        assertTrue(OpenAiModelTaskAdapters.parse(answer, last, "model") is DetailedSolutionOutput)
+    }
+
     @Test fun hostOwnsBasisOriginAndVerification() {
         val result = OpenAiDetailedSolutionProtocol.parse(Json.parseToJsonElement(wire).jsonObject, input, "tested-model")
         assertEquals(input.question.basis, result.document.basis)

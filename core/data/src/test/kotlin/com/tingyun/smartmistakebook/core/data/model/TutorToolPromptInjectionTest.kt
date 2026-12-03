@@ -233,6 +233,20 @@ class TutorToolPromptInjectionTest {
     }
 
     @Test
+    fun lobbyAdvertisesSaveAsAnAvailableActionOnly() {
+        val input = lobby()
+        val available = OpenAiModelTaskAdapters.prompt(input)
+        assertFalse(available.contains("OFFER_SAVE_CURRENT_QUESTION"))
+        assertTrue(available.contains("SAVE_TO_NOTEBOOK"))
+
+        val unavailable = OpenAiModelTaskAdapters.prompt(input.copy(
+            agentContext = com.tingyun.smartmistakebook.core.model.TutorAgentContext(availableLocalActions = emptySet()),
+        ))
+        assertFalse(unavailable.contains("OFFER_SAVE_CURRENT_QUESTION"))
+        assertFalse(unavailable.contains("SAVE_TO_NOTEBOOK"))
+    }
+
+    @Test
     fun lobbyPromptForbidsSubjectScopedReadsBecauseTheLobbyHasNoSubject() {
         // 批次 0 止血行：大厅没有科目上下文，KNOWLEDGE_READ / MASTERY_READ 现在申请
         // 只会拿到空范围、白烧一轮工具预算——一行约束把这轮注定空转的申请挡在模型侧。

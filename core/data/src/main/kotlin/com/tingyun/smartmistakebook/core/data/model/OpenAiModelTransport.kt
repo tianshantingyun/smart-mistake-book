@@ -320,12 +320,15 @@ internal suspend fun Call.awaitBoundedSseResponse(
                                     onToolCallDelta?.invoke()
                                 }
                             }
-                            val body = if (it.code in 200..299) {
+                            // Some providers accept stream=true and return a complete JSON response.
+                            // Keep that envelope for the protocol's normal completion/tool validation.
+                            val isEventStream = it.isSuccessful && raw.firstOrNull { ch -> !ch.isWhitespace() } != '{'
+                            val body = if (isEventStream) {
                                 protocol.reconstructedBody(raw)
                             } else {
                                 raw
                             }
-                            val chunks = if (it.code in 200..299) {
+                            val chunks = if (isEventStream) {
                                 sseChunksOf(protocol, raw)
                             } else {
                                 null
@@ -378,27 +381,13 @@ private fun sseChunksOf(protocol: ModelWireProtocol, rawSse: String): List<Strin
 private fun java.io.InputStream.readSse(onFrame: ((String) -> Unit)? = null): String {
     val accumulator = Utf8SseAccumulator()
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var lastScannedEnd = 0
-    var frameScanStart = 0
+    val frames = SseFrameCursor()
     try {
         while (true) {
             val read = read(buffer)
             if (read < 0) break
             accumulator.append(buffer, read)
-            val output = accumulator.text
-            if (onFrame != null && output.isNotEmpty()) {
-                val boundary = output.lastIndexOf(SSE_FRAME_SEPARATOR)
-                if (boundary >= frameScanStart) {
-                    val completed = output.substring(frameScanStart, boundary + SSE_FRAME_SEPARATOR.length)
-                    frameScanStart = boundary + SSE_FRAME_SEPARATOR.length
-                    for (block in OpenAiSse.eventDataBlocksTerminated(completed)) onFrame(block)
-                }
-            }
-            // Only the tail can contain the terminator once a chunk has been appended; scanning the
-            // whole accumulated buffer on every chunk makes the read quadratic for long streams.
-            // Keep a one-terminator overlap so a [DONE] split across two chunks is still caught.
-            if (containsDoneTerminatorAfter(output, lastScannedEnd)) break
-            lastScannedEnd = output.length
+            if (frames.consume(accumulator.text, onFrame)) break
         }
         return accumulator.finish()
     } finally {
@@ -476,19 +465,33 @@ internal class Utf8SseAccumulator {
     }
 }
 
-private const val SSE_FRAME_SEPARATOR = "\n\n"
+/** Delivers each complete LF or CRLF event once, even when a network read splits the separator. */
+internal class SseFrameCursor {
+    private var scanFrom = 0
+    private var lineStart = 0
+    private var frameStart = 0
 
-/**
- * True when the accumulated SSE text contains `data: [DONE]` at or after [scannedThrough], allowing
- * an overlap so the terminator is detected even when its bytes straddle two read chunks. The window
- * is just the terminator length, so the scan stays linear in the number of chunks.
- */
-internal fun containsDoneTerminatorAfter(accumulated: CharSequence, scannedThrough: Int): Boolean {
-    val windowStart = (scannedThrough - SSE_DONE_TERMINATOR.length).coerceAtLeast(0)
-    return accumulated.substring(windowStart).contains(SSE_DONE_TERMINATOR)
+    fun consume(text: CharSequence, onFrame: ((String) -> Unit)? = null): Boolean {
+        for (index in scanFrom until text.length) {
+            if (text[index] != '\n') continue
+            val blank = index == lineStart || index == lineStart + 1 && text[lineStart] == '\r'
+            lineStart = index + 1
+            if (blank) {
+                val frame = text.substring(frameStart, lineStart)
+                frameStart = lineStart
+                for (block in OpenAiSse.eventDataBlocksTerminated(frame)) {
+                    if (block == OpenAiSse.DONE_BLOCK) {
+                        scanFrom = lineStart
+                        return true
+                    }
+                    onFrame?.invoke(block)
+                }
+            }
+        }
+        scanFrom = text.length
+        return false
+    }
 }
-
-private const val SSE_DONE_TERMINATOR = "data: [DONE]"
 
 /** Reads a non-streaming body to its end; the provider bounds the size, not the client. */
 private fun java.io.InputStream.readFully(): ByteArray {

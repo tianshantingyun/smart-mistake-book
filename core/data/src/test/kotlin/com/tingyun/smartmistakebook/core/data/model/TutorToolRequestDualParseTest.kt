@@ -5,6 +5,8 @@ import com.tingyun.smartmistakebook.core.model.QuestionDocument
 import com.tingyun.smartmistakebook.core.model.TutorLobbyInput
 import com.tingyun.smartmistakebook.core.model.TutorLobbyOutput
 import com.tingyun.smartmistakebook.core.model.TutorMessageIntent
+import com.tingyun.smartmistakebook.core.model.TutorLocalAction
+import com.tingyun.smartmistakebook.core.model.TutorPlanInput
 import com.tingyun.smartmistakebook.core.model.TutorRespondInput
 import com.tingyun.smartmistakebook.core.model.TutorRespondOutput
 import com.tingyun.smartmistakebook.core.model.TutorToolCall
@@ -12,6 +14,7 @@ import com.tingyun.smartmistakebook.core.model.TutorToolName
 import com.tingyun.smartmistakebook.core.model.TutorToolRequestsOutput
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -71,6 +74,92 @@ class TutorToolRequestDualParseTest {
          "messageMarkdown":"错题本里有 2 道二次函数相关错题。",
          "solutionRevealed":false}
     """.trimIndent()).jsonObject
+
+    @Test
+    fun aLookupWithReplyMetadataStillExecutesAndDoesNotSaveAnInterimAnswer() {
+        val lookup = toolRequestPayload()
+        val commentary = parseObject("""{"thinkingMarkdown":"先查题","messageMarkdown":"我查一下。"}""")
+        for ((input, extra) in listOf(
+            lobbyInput() to commentary,
+            respondInput() to JsonObject(commentary + ("solutionRevealed" to JsonPrimitive(false))),
+        )) {
+            val round = OpenAiModelTaskAdapters.parse(JsonObject(lookup + extra), input, "model") as TutorToolRequestsOutput
+            assertEquals(TutorToolName.NOTEBOOK_READ, round.calls.single().tool)
+        }
+        assertTrue(runCatching {
+            OpenAiModelTaskAdapters.parse(JsonObject(lookup + ("unknownAction" to JsonPrimitive("save"))), lobbyInput(), "model")
+        }.isFailure)
+    }
+
+    @Test
+    fun replyWithExplicitlyNullOptionalMovesAndImagesKeepsItsAnswer() {
+        val optional = parseObject("""{"nextMoves":null,"attachedImages":null}""")
+        val final = OpenAiModelTaskAdapters.parse(JsonObject(respondFinalAnswerPayload() + optional), respondInput(), "model")
+            as TutorRespondOutput
+        assertEquals("错题本里有 2 道二次函数相关错题。", final.messageMarkdown)
+        assertTrue(runCatching {
+            OpenAiModelTaskAdapters.parse(JsonObject(respondFinalAnswerPayload() + ("nextMoves" to JsonPrimitive("wrong"))), respondInput(), "model")
+        }.isFailure)
+    }
+
+    @Test
+    fun finalAnswersWithEmptyDispatchListsRetainTheirText() {
+        for (empty in listOf("[]", "null")) {
+            val fields = parseObject("""{"toolRequests":$empty,"localActions":$empty}""")
+            val lobby = OpenAiModelTaskAdapters.parse(
+                JsonObject(finalAnswerPayload() + fields), lobbyInput(), "model",
+            ) as TutorLobbyOutput
+            val respond = OpenAiModelTaskAdapters.parse(
+                JsonObject(respondFinalAnswerPayload() + fields), respondInput(), "model",
+            ) as TutorRespondOutput
+            assertEquals("错题本里有 2 道二次函数相关错题。", lobby.messageMarkdown)
+            assertEquals(lobby.messageMarkdown, respond.messageMarkdown)
+        }
+    }
+
+    @Test
+    fun aStandaloneLocalActionIsDispatchedOnEveryTutorSurface() {
+        val respond = respondInput()
+        val plan = TutorPlanInput(
+            sessionId = respond.sessionId, subject = respond.subject, draftRevisionNumber = 1,
+            questionDocument = respond.questionDocument, relevantLearningEvidence = emptyList(),
+            projectionIsCurrent = true, turnOrdinal = 1, priorTurns = emptyList(),
+        )
+        val payload = parseObject("""
+            {"intentDecision":{"intent":"CURRENT_QUESTION_HELP","confidence":1,"explicitActionRequest":true,
+            "memoryPreference":"UNCHANGED","requestedLocalCapability":"NONE","lookupTerms":[]},
+            "localActions":[{"action":"SAVE_TO_NOTEBOOK"}]}
+        """)
+        for (input in listOf(lobbyInput(), respond, plan)) {
+            val round = OpenAiModelTaskAdapters.parse(payload, input, "model") as TutorToolRequestsOutput
+            assertTrue(round.calls.isEmpty())
+            assertEquals(TutorLocalAction.SAVE_TO_NOTEBOOK, round.localActions.single().action)
+        }
+        val action = payload.getValue("localActions")
+        val planWithAction = parseObject("""{"openingMarkdown":"先把这道题保存下来。"}""")
+        val annotated = listOf(
+            respond to respondFinalAnswerPayload(),
+            plan to planWithAction,
+        )
+        for ((input, answer) in annotated) {
+            val round = OpenAiModelTaskAdapters.parse(JsonObject(answer + ("localActions" to action)), input, "model")
+                as TutorToolRequestsOutput
+            assertEquals(TutorLocalAction.SAVE_TO_NOTEBOOK, round.localActions.single().action)
+        }
+    }
+
+    @Test
+    fun invalidToolOrActionListCannotBecomeAFinalAnswer() {
+        for (fields in listOf("""{"toolRequests":{}}""", """{"localActions":"SAVE_TO_NOTEBOOK"}""",
+            """{"toolRequests":[{}]}""", """{"localActions":[{"action":"UNKNOWN"}]}""")) {
+            assertTrue(runCatching {
+                OpenAiModelTaskAdapters.parse(
+                    JsonObject(respondFinalAnswerPayload() + parseObject(fields)),
+                    respondInput(), "model",
+                )
+            }.isFailure)
+        }
+    }
 
     @Test
     fun toolRequestPayloadParsesToToolRequestsOutput() {

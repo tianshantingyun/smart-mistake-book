@@ -17,7 +17,16 @@ sealed interface InlineToken {
  * remain inert text.
  */
 object SafeInlineMarkdown {
-    private val html = Regex("<(?:/?[A-Za-z][^>]*|!--[^>]*--)>?")
+    // Match a tag name and its attributes. Scanning from '<' to the next '>' also
+    // matches two independent inequalities, even when they are paragraphs apart.
+    private const val TAG_NAME = "[A-Za-z][A-Za-z0-9-]*+"
+    private const val ATTRIBUTE_NAME = "[A-Za-z_:][A-Za-z0-9:._-]*+"
+    private const val ATTRIBUTE_VALUE = """(?:"[^"]*+"|'[^']*+'|[^\s"'=<>`]+)"""
+    private val html = Regex(
+        """<!--|</$TAG_NAME\s*>|<$TAG_NAME(?:\s++$ATTRIBUTE_NAME(?:\s*+=\s*+$ATTRIBUTE_VALUE)?)*+\s*+/?>""",
+    )
+
+    internal fun containsHtml(value: String): Boolean = html.containsMatchIn(value)
     private val activeScheme = Regex("(?i)(?:javascript|data)\\s*:")
     private val remoteImage = Regex("!\\[[^]\\r\\n]{0,256}]\\(\\s*https?://", RegexOption.IGNORE_CASE)
 
@@ -44,7 +53,7 @@ object SafeInlineMarkdown {
 
     fun requiresPlainTextFallback(value: String): Boolean {
         val bounded = value.take(StructuredContentLimits.MAX_TEXT_CHARS)
-        return html.containsMatchIn(bounded) ||
+        return containsHtml(bounded) ||
             activeScheme.containsMatchIn(bounded) ||
             remoteImage.containsMatchIn(bounded)
     }

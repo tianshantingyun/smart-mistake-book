@@ -356,8 +356,12 @@ internal class RoomTutorToolRunner(
         val agentContext: com.tingyun.smartmistakebook.core.model.TutorAgentContext? = null,
         /** Plan/Respond 的当前题面（没有草稿时仍能证明"有当前题"）。 */
         val currentQuestionDocument: QuestionDocument? = null,
+        val allowsLocalExplanationWithoutSavedQuestion: Boolean = false,
         /** 本轮学生附图（规范资产 id）；JS 内 callAction(SAVE_TO_NOTEBOOK) 也用它。 */
         val attachedImageAssetIds: List<String> = emptyList(),
+        val allowJavascriptHostCalls: Boolean = true,
+        val readableFigureIds: Set<String>? = null,
+        val allowGeneratedFigureFeedback: Boolean = true,
     ) {
         init {
             require(attentionFactor in 0.0..1.0) { "Attention factor must be in 0..1" }
@@ -692,10 +696,10 @@ internal class RoomTutorToolRunner(
         val assetId = call.parameters["assetId"]
             ?: return TutorToolExecution(TutorToolOutcome(call.tool, false,
                 "请提供本轮已披露的配图 id。", errorKind = "invalid_parameters"))
-        val disclosed = context.agentContext?.knownFigureIds.orEmpty() +
+        val disclosed = context.attachedImageAssetIds + context.agentContext?.knownFigureIds.orEmpty() +
             context.agentContext?.feedbackImages.orEmpty().map { it.assetId } +
             listOfNotNull(context.selectedQuestion).flatMap { it.sourceImages.map(ModelEgressAssetGrant::assetId) }
-        if (assetId !in disclosed) {
+        if (assetId !in disclosed || context.readableFigureIds?.contains(assetId) == false) {
             return TutorToolExecution(TutorToolOutcome(call.tool, false,
                 "这张图不在本轮已披露范围内，未读取。", errorKind = "figure_not_disclosed"))
         }
@@ -777,7 +781,12 @@ internal class RoomTutorToolRunner(
                 nestedFeedback[grant.assetId] = grant
                 nestedFigureIds += grant.assetId
             }
-            execution.figure?.figureId?.let(nestedFigureIds::add)
+            execution.figure?.figureId?.let { id ->
+                nestedFigureIds.add(id)
+                if (running.allowGeneratedFigureFeedback) {
+                    running = running.copy(readableFigureIds = running.readableFigureIds?.plus(id))
+                }
+            }
             execution.subjects.forEach(nestedSubjects::add)
             execution.selectedSubject?.let { subject ->
                 nestedSelectedSubject = subject
@@ -813,6 +822,7 @@ internal class RoomTutorToolRunner(
         }
         val result = runTutorJavascript(
             engine = engine,
+            allowHostCalls = context.allowJavascriptHostCalls,
             script = script,
             stateJson = initialJavascriptState,
             runTool = { nested ->
@@ -1712,7 +1722,10 @@ internal class RoomTutorToolRunner(
             )
         val draft = currentDraft(context)
         val selected = context.selectedQuestion
-        if (draft == null && selected == null && context.currentQuestionDocument == null) {
+        val sourceFreeLocalIllustration = context.allowsLocalExplanationWithoutSavedQuestion &&
+            kind == TutorFigureKind.GENERATE_PROCESS && call.figureMethod == FigureGenerationMethod.JS &&
+            operation == FigureImageOperation.GENERATE
+        if (draft == null && selected == null && context.currentQuestionDocument == null && !sourceFreeLocalIllustration) {
             return emptyScopeFigure(
                 call = call,
                 kind = kind,
@@ -1808,8 +1821,7 @@ internal class RoomTutorToolRunner(
                 outcome = TutorToolOutcome(
                     tool = call.tool,
                     ok = true,
-                    // F1：只回 id + 状态。图以折叠配图卡渲染在本轮回复下方（A2 的渲染路径），
-                    // 但模型自己看不到图的内容，所以仍不得复述图里画了什么。
+                    // 宿主返回的是可内嵌的资产引用，既不回传图片字节，也不开放其他资产。
                     summaryMarkdown = "配图已生成（id：${result.figureId}，状态：已生成）。" +
                         "不要再申请同一张图。" +
                         result.figureId?.takeIf { it.length in 1..128 && it.matches(Regex("[A-Za-z0-9_.:-]+")) }

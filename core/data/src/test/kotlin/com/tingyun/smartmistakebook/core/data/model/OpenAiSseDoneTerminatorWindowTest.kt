@@ -11,22 +11,25 @@ class OpenAiSseDoneTerminatorWindowTest {
     @Test
     fun detectsTerminatorInTheUnscannedTail() {
         val accumulated = "data: {\"content\":\"reply\"}\n\n$terminator\n\n"
-        // We scanned only the first data frame; the terminator lies in the still-unscanned tail.
-        assertTrue(containsDoneTerminatorAfter(accumulated, scannedThrough = 28))
+        val cursor = SseFrameCursor()
+        assertFalse(cursor.consume(accumulated.substringBefore(terminator)))
+        assertTrue(cursor.consume(accumulated))
     }
 
     @Test
     fun doesNotMisfireOnATerminatorAlreadyScanned() {
         val accumulated = "data: {\"content\":\"reply\"}\n\n$terminator\n\n"
-        // Even when scannedThrough covers the whole buffer there is no terminator strictly after it.
-        assertFalse(containsDoneTerminatorAfter(accumulated, scannedThrough = accumulated.length))
+        val cursor = SseFrameCursor()
+        assertTrue(cursor.consume(accumulated))
+        assertFalse(cursor.consume(accumulated))
     }
 
     @Test
     fun catchesATerminatorStraddlingTwoChunks() {
         val prefix = "data: {\"content\":\"reply\"}\n\ndata: [D"
         val suffix = "ONE]\n\n"
-        // Simulate the terminator split across two reads: prefix was scanned, suffix appends the rest.
-        assertTrue(containsDoneTerminatorAfter(prefix + suffix, scannedThrough = prefix.length))
+        val cursor = SseFrameCursor()
+        assertFalse(cursor.consume(prefix))
+        assertTrue(cursor.consume(prefix + suffix))
     }
 }

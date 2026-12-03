@@ -506,6 +506,29 @@ class OpenAiCompatibleModelGatewayTest {
         assertFalse(sentBody.contains(ASSET_ID))
     }
 
+    @Test
+    fun figureReadAddsTheInspectedPixelsToAnOriginallyTextOnlyReply() = runBlocking {
+        val grant = ModelEgressAssetGrant(ASSET_ID, SHA, IMAGE.size.toLong(), 100, 200)
+        val context = com.tingyun.smartmistakebook.core.model.TutorAgentContext(feedbackImages = listOf(grant))
+        val input = tutorRespondInput().copy(agentContext = context)
+        val lobby = TutorLobbyInput("conv", 1, "检查配图", agentContext = context)
+        assertTrue(lobby.requestsImageBytes)
+        assertTrue(tutorInput().copy(agentContext = context).requestsImageBytes)
+        var sentBody = ""
+        val gateway = OpenAiCompatibleModelGateway(
+            configurationStore = FakeConfigurationStore(CONFIGURATION),
+            assetSource = assetSource { _, id -> assertEquals(ASSET_ID, id); asset() },
+            transport = modelTransport { request ->
+                sentBody = request.body
+                ModelHttpResponse(200, envelope(tutorRespondPayload()))
+            },
+            clock = { AUTHORIZATION_NOW },
+        )
+        val events = gateway.execute(consentedTutorRespond(gateway = gateway, input = input)).toList()
+        assertTrue(events.last() is ModelGatewayEvent.Completed)
+        assertTrue(sentBody.contains("data:image/jpeg;base64,"))
+    }
+
     /** 纯文本会话不读任何资产、也不带图片片段：文本模型照常可用。 */
     @Test
     fun textOnlyTutorRespondReadsNoAssetAndSendsNoImageBytes() = runBlocking {
@@ -2227,6 +2250,38 @@ class OpenAiCompatibleModelGatewayTest {
             TUTOR_SESSION_ID,
             ((events.last() as ModelGatewayEvent.Completed).output as TutorPlanOutput).sessionId,
         )
+    }
+
+    @Test
+    fun aStructuredPlanStreamsOnlyItsOpeningBeforeCompletion() = runBlocking {
+        for (nativeTools in listOf(false, true)) {
+            val gateway = OpenAiCompatibleModelGateway(
+                configurationStore = FakeConfigurationStore(
+                    CONFIGURATION.copy(
+                        capabilityVerification = requireNotNull(CONFIGURATION.capabilityVerification)
+                            .copy(supportsFunctionCalling = nativeTools),
+                    ),
+                ),
+                assetSource = assetSource { _, _ -> asset() },
+                transport = modelTransport { request ->
+                    request.onContentDelta?.invoke("""{"diagnosticQuestion":{"openingMarkdown":"内部内容"},"openingMarkdown":"先看导数""")
+                    delay(400)
+                    request.onContentDelta?.invoke("""\n再判符号。","solutionMarkdown":"完整答案"}""")
+                    delay(400)
+                    ModelHttpResponse(200, envelope(tutorPayload()))
+                },
+                clock = { AUTHORIZATION_NOW },
+            )
+
+            val events = gateway.execute(
+                authorizedTutor(gateway, input = tutorInput().copy(toolDeclarations = TUTOR_TOOL_DECLARATIONS.toList())),
+            ).toList()
+            val answers = events.filterIsInstance<ModelGatewayEvent.LiveProgress>()
+                .filter { it.kind == ModelLiveKind.ANSWER }.map { it.text }
+
+            assertEquals(listOf("先看导数", "先看导数\n再判符号。"), answers.distinct())
+            assertTrue(events.last() is ModelGatewayEvent.Completed)
+        }
     }
 
     @Test

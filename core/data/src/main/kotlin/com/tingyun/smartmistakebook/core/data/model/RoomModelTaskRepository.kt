@@ -16,6 +16,9 @@ import com.tingyun.smartmistakebook.core.model.withFigureGenerationCapabilities
 import com.tingyun.smartmistakebook.core.model.TutorAgentContext
 import com.tingyun.smartmistakebook.core.model.agentContextSnapshot
 import com.tingyun.smartmistakebook.core.model.withAgentContext
+import com.tingyun.smartmistakebook.core.model.forTutorInput
+import com.tingyun.smartmistakebook.core.model.DetailedSolutionInput
+import com.tingyun.smartmistakebook.core.model.ModelEgressManifest
 
 import com.tingyun.smartmistakebook.core.database.CreateModelTaskCommand
 import com.tingyun.smartmistakebook.core.database.ReserveModelTaskRemoteDispatchCommand
@@ -378,6 +381,11 @@ class RoomModelTaskRepository internal constructor(
                 input = capabilityInput.withDeclaredTools(declaredTools),
             )
             var toolRoundsUsed = 0
+            val generatedFigureIds = mutableSetOf<String>()
+            val grantedImageIds = request.egressManifest?.assets?.map { it.assetId }?.toSet()
+            val allowGeneratedFeedback = request.egressManifest?.let {
+                it.allowsTutorToolQuestionContext && it.assets.size < ModelEgressManifest.MAX_LOBBY_IMAGE_ASSETS
+            } ?: true
             var toolRoundResults = emptyList<TutorToolRoundResult>()
             var answered = false
             while (!answered) {
@@ -598,6 +606,8 @@ class RoomModelTaskRepository internal constructor(
                             tutorToolContext(
                                 input = roundRequest.input,
                                 requestId = roundRequest.requestId,
+                                readableFigureIds = if (allowGeneratedFeedback) grantedImageIds?.plus(generatedFigureIds) else grantedImageIds,
+                                allowGeneratedFigureFeedback = allowGeneratedFeedback,
                                 allowsExtendedResult = allowsExtendedResult,
                                 sessionKnowledgeCodeRegistry = sessionKnowledgeCodeRegistry(
                                     roundRequest.input,
@@ -654,12 +664,12 @@ class RoomModelTaskRepository internal constructor(
                     actionOutcomes = actionOutcomes,
                     toolRoundsUsed = toolRoundsUsed,
                 )
+                executions.mapNotNullTo(generatedFigureIds) { it.figure?.figureId }
+                executions.flatMapTo(generatedFigureIds) { it.figureIds }
+                val nextInput = progressed.withAgentFacts(executions, actionOutcomes, toolRoundsUsed)
                 roundRequest = roundRequest.copy(
-                    // 把这一轮工具的真实产物折进下一轮上下文：NOTEBOOK_READ 的条目 id、
-                    // SELECT_QUESTION 选中的题、生图/读图的资产 id、JS 状态与动作回执。
-                    // 这些只来自本地执行结果，模型编造的 id 不会进来。
-                    input = progressed.withAgentFacts(executions, actionOutcomes, toolRoundsUsed),
-                    egressManifest = roundRequest.egressManifest,
+                    input = nextInput,
+                    egressManifest = request.egressManifest?.forTutorInput(nextInput, generatedFigureIds),
                 )
             }
             }
@@ -1095,6 +1105,11 @@ class RoomModelTaskRepository internal constructor(
         // 空列表被当成“没有任何工具”会让首轮模型完全看不到工具，模型仍可能按旧提示词
         // 申请工具，工具环却把它当未声明丢弃（批次 16 设备用例暴露）。
         val effectiveInput = when (input) {
+            is DetailedSolutionInput -> if (input.toolDeclarations.isEmpty()) {
+                input.copy(toolDeclarations = listOf(TutorToolName.RUN_JAVASCRIPT))
+            } else {
+                input
+            }
             is TutorLobbyInput -> if (input.toolDeclarations.isEmpty()) {
                 input.copy(toolDeclarations = TUTOR_TOOL_DECLARATIONS.toList())
             } else {
@@ -1144,6 +1159,7 @@ class RoomModelTaskRepository internal constructor(
     private fun ModelTaskInput.withDeclaredTools(
         tools: Set<TutorToolName>,
     ): ModelTaskInput = when (this) {
+        is DetailedSolutionInput -> copy(toolDeclarations = tools.toList())
         is TutorLobbyInput -> copy(toolDeclarations = tools.toList())
         is TutorPlanInput -> copy(toolDeclarations = tools.toList())
         is TutorRespondInput -> copy(toolDeclarations = tools.toList())
@@ -1165,6 +1181,7 @@ class RoomModelTaskRepository internal constructor(
         actionOutcomes: List<com.tingyun.smartmistakebook.core.model.TutorLobbyLocalActionOutcome> = emptyList(),
         toolRoundsUsed: Int,
     ): ModelTaskInput = when (this) {
+        is DetailedSolutionInput -> copy(toolRoundResults = newRounds, toolDeclarations = convergedDeclarations)
         is TutorLobbyInput -> copy(
             toolRoundResults = newRounds,
             toolRoundsUsed = toolRoundsUsed,
@@ -1208,9 +1225,15 @@ class RoomModelTaskRepository internal constructor(
             executions.flatMap { execution -> execution.feedbackImages.map { it.assetId } } +
             listOfNotNull(selected).flatMap { question -> question.sourceImages.map { it.assetId } })
             .distinct().takeLast(32)
-        val feedback = (base.feedbackImages + executions.mapNotNull { it.feedbackImage } +
+        val recentFeedback = (base.feedbackImages + executions.mapNotNull { it.feedbackImage } +
             executions.flatMap { it.feedbackImages })
             .distinctBy { it.assetId }.takeLast(4)
+        val feedback = if (this is TutorLobbyInput) {
+            val attached = attachedImageAssetIdsForActions().toSet()
+            val extraSlots = (ModelEgressManifest.MAX_LOBBY_IMAGE_ASSETS - attached.size).coerceAtLeast(0)
+            val newImages = recentFeedback.filterNot { it.assetId in attached }.takeLast(extraSlots)
+            recentFeedback.filter { it.assetId in attached || it in newImages }
+        } else recentFeedback
         val subjects = (base.subjects + listOfNotNull(base.subject, selected?.subject) +
             executions.flatMap { it.subjects }).distinct().takeLast(32)
         val state = executions.lastOrNull { it.javascriptState != null }?.javascriptState

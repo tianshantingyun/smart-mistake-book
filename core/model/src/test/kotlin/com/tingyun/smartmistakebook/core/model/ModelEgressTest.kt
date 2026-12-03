@@ -11,6 +11,28 @@ import org.junit.Test
 
 class ModelEgressTest {
     @Test
+    fun tutorToolDispatchCarriesRetrievedTextAndOnlyApprovedOrGeneratedImages() {
+        val initial = tutorLobbyManifest().copy(allowsTutorToolQuestionContext = true)
+        val original = tutorLobbyRequest(initial)
+        val provider = externalProvider().copy(supportedTasks = setOf(ModelTaskKind.TUTOR_LOBBY))
+        val image = ModelEgressAssetGrant("generated-1", "b".repeat(64), 200, 10, 10)
+        val nextInput = (original.input as TutorLobbyInput).copy(agentContext = TutorAgentContext(
+            knownEntryIds = listOf("entry-1"), feedbackImages = listOf(image),
+        ))
+        val manifest = initial.forTutorInput(nextInput, setOf(image.assetId))
+        assertEquals(listOf(image), manifest.assets)
+        assertTrue(manifest.includesQuestionCandidates)
+        ModelEgressPolicy.authorize(original.copy(input = nextInput, egressManifest = manifest), provider, 101)
+        val noImageGrant = initial.forTutorInput(nextInput)
+        assertTrue(noImageGrant.assets.isEmpty())
+        assertThrows(ModelEgressAuthorizationException::class.java) {
+            ModelEgressPolicy.authorize(original.copy(input = nextInput, egressManifest = noImageGrant), provider, 101)
+        }
+        val legacy = initial.copy(allowsTutorToolQuestionContext = false)
+        assertEquals(legacy, legacy.forTutorInput(nextInput, setOf(image.assetId)))
+    }
+
+    @Test
     fun preparedRequestBudgetKeepsSmallImagePayloadsUnchanged() {
         val nonImageJsonBytes = 1_024L
 

@@ -40,6 +40,18 @@ class TutorJavascriptRunnerTest {
     private val noAction: suspend (TutorLocalActionRequest) -> TutorLobbyLocalActionOutcome = { error("Unexpected action") }
 
     @Test
+    fun detailedCalculationsReturnValuesWithoutInvokingNotebookOrActionHandlers() = runBlocking {
+        val result = runTutorJavascript(ScriptedEngine(listOf(completed())), "return 42;", null,
+            noTool, noAction, allowHostCalls = false)
+        assertEquals("42", result.outcome.dataJson)
+        for (kind in listOf("tool", "action")) {
+            val out = runTutorJavascript(ScriptedEngine(listOf(pending(0, kind))), "return 1;", null,
+                noTool, noAction, allowHostCalls = false)
+            assertEquals("JAVASCRIPT_HOST_CALL_UNAVAILABLE", out.outcome.errorKind)
+        }
+    }
+
+    @Test
     fun toolAndActionCallbacksEachRunOnceAndReceiptsEnterReplay() = runBlocking {
         val engine = ScriptedEngine(listOf(
             pending(0, name = "NOTEBOOK_READ", args = """{"terms":[],"offset":0,"limit":10}"""),
