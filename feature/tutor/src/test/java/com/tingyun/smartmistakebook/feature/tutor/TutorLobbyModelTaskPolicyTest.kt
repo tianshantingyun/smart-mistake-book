@@ -6,12 +6,28 @@ import com.tingyun.smartmistakebook.core.model.ModelTaskKind
 import com.tingyun.smartmistakebook.core.model.ProviderCapabilitySnapshot
 import com.tingyun.smartmistakebook.core.model.TutorChatHistoryEntry
 import com.tingyun.smartmistakebook.core.model.TutorLobbyInput
+import com.tingyun.smartmistakebook.core.model.TutorAgentQuestion
+import com.tingyun.smartmistakebook.core.model.ContentBlock
+import com.tingyun.smartmistakebook.core.model.QuestionDocument
+import com.tingyun.smartmistakebook.core.model.ModelEgressPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TutorLobbyModelTaskPolicyTest {
+    @Test
+    fun sendingAnAttachedNotebookQuestionAuthorizesItsActualFirstDispatch() {
+        val remote = provider(ModelExecutionLocation.EXTERNAL_PROVIDER)
+        val question = TutorAgentQuestion("e", "p", "r", "数学", "加法",
+            QuestionDocument("q", blocks = listOf(ContentBlock.Paragraph("stem", "1+1=?"))))
+        val request = buildTutorLobbyRequest(remote, "conversation-test", 1, "讲解这道题", emptyList(),
+            occurredAtEpochMillis = 100, selectedQuestion = question)
+        val manifest = requireNotNull(request.egressManifest)
+        assertTrue(manifest.includesSelectedQuestion)
+        assertTrue(manifest.includesQuestionCandidates)
+        ModelEgressPolicy.authorize(request, remote, 100)
+    }
     @Test
     fun externalRequestBindsExactMessageAndLeastDisclosure() {
         val request = buildTutorLobbyRequest(

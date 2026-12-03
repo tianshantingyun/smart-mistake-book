@@ -5,6 +5,7 @@ import kotlinx.serialization.json.*
 
 /** The wire can propose explanations and figures, never provenance, correctness or asset identities. */
 internal object OpenAiDetailedSolutionProtocol {
+    const val CALCULATION_DESCRIPTION = "用 JavaScript 对当前题进行中间计算和验算，可读 input.state，最终 return JSON 计算结果。"
     private val json = Json { ignoreUnknownKeys = false; isLenient = false; encodeDefaults = true }
 
     fun prompt(input: DetailedSolutionInput): String = """
@@ -22,7 +23,7 @@ internal object OpenAiDetailedSolutionProtocol {
         普通文字禁止 URI、图片链接、HTML、代码块；不得返回资产 id、basis、origin 或 verification。
         这是通用导出答案，与针对某位学生的个性化聊天讲解分开生成，不得复制聊天记录作为答案。必须提供有教学意义的穿插配图，放在相关说明段落之后，最多 8 张，purpose 必须为 EXPLANATION。依据实际可用的 JS 和图像模型能力及教学目标选择方法；只有复杂图确需图像模型且宿主确认该能力不可用时才可说明具体缺图原因，模型自行声称不可用不能构成豁免。禁止装饰图和段落截图。检查坐标轴、单位、方向、几何关系、标签及字号可读性；模型自检不代表学科正确性已经验证。
         JS 和图像模型均为统一生图方式，按真实能力和共享规则选择，不按导出入口固定方法或回退。
-        ${if (TutorToolName.RUN_JAVASCRIPT in input.toolDeclarations) "中间计算、数据处理和显式验算可调用 RUN_JAVASCRIPT，计算函数体放 script，配图程序放 figure.proposal.program。二者共用隔离 JavaScript 宿主，执行结果只作为实际计算证据，不替代学科正确性验证。工具返回后继续完成原详细答案 JSON 协议，配图仍通过 steps 中的 figure proposal 提交。" else ""}
+        ${if (TutorToolName.RUN_JAVASCRIPT in TutorCapabilitySnapshot.forRound(input).tools) """可调用 RUN_JAVASCRIPT：$CALCULATION_DESCRIPTION 例：{"toolRequests":[{"tool":"RUN_JAVASCRIPT","terms":[],"rationale":"核验算式","script":"return 3*4;"}]}。收到结果后继续完成详细答案 JSON，配图仍通过 steps 中的 figure proposal 提交。""" else ""}
         若宿主确认复杂图缺少 IMAGE_MODEL，可额外返回 teachingFigureOmission 对象，含 instructionalTarget、jsLimitation、reason 三个非空字符串，各最多 400 字。必须说明教学目标及 JS 无法表达的具体复杂视觉关系。简单图缺少 JS 不能作为完成豁免。
         proposal 字段为 policyVersion,decision,method,purpose,reason,fidelity,constraints,program,imageOperation,imagePrompt。
         GENERATE 必须明确 method、purpose、fidelity；没有真实能力不得伪造可用的图。

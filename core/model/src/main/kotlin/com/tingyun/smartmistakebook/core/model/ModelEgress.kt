@@ -217,30 +217,17 @@ private fun ModelTaskInput.carriesRetrievedQuestionContent(): Boolean {
         (it.tool == TutorToolName.NOTEBOOK_READ || it.tool == TutorToolName.SELECT_QUESTION) } }
 }
 
-/** Rebuild the current round's explicit scope after host tools add records, selection or images. */
-fun ModelEgressManifest.forTutorInput(input: ModelTaskInput): ModelEgressManifest {
-    if (input !is TutorLobbyInput && input !is TutorPlanInput && input !is TutorRespondInput) return this
-    val feedback = input.agentContextSnapshot()?.feedbackImages.orEmpty()
-    val grants = input.tutorImageAssetIds().map { id ->
-        val matches = (assets + feedback).filter { it.assetId == id }.distinct()
-        require(matches.size == 1) { "Tutor image grant is missing or changed" }
-        matches.single()
-    }
+/** Project the send's grants and locally generated figures onto this dispatch. */
+fun ModelEgressManifest.forTutorInput(input: ModelTaskInput, generatedFigureIds: Set<String> = emptySet()): ModelEgressManifest {
+    if (!allowsTutorToolQuestionContext || input !is TutorLobbyInput) return this
     val candidates = input.carriesRetrievedQuestionContent()
-    val selected = input.agentContextSnapshot()?.selectedQuestion != null
-    val base = when (input) {
-        is TutorLobbyInput -> ModelEgressManifest.TUTOR_LOBBY_DISCLOSURE
-        is TutorPlanInput -> ModelEgressManifest.TUTOR_PLAN_DISCLOSURE
-        else -> ModelEgressManifest.TUTOR_RESPOND_DISCLOSURE
-    }
-    val disclosure = base +
+    val selected = input.agentContext?.selectedQuestion != null
+    val generatedImages = input.agentContext?.feedbackImages.orEmpty().filter { it.assetId in generatedFigureIds }
+    val grants = (assets + generatedImages).distinctBy { it.assetId }
+    val disclosure = TutorRoundDisclosure.noQuestionRound(includesImage = grants.isNotEmpty(), schemaVersion = schemaVersion) +
         (if (candidates) setOf(ModelEgressDataClass.RELATED_QUESTION_CANDIDATES) else emptySet()) +
-        (if (selected) setOf(ModelEgressDataClass.CONFIRMED_QUESTION_DOCUMENT) else emptySet()) +
-        (if (grants.isNotEmpty()) ModelEgressManifest.CAPTURE_IMAGE_DISCLOSURE else emptySet())
-    return copy(schemaVersion = 8, subjectId = input.subjectId, authorizedTaskKinds = setOf(input.kind),
-        promptPolicyVersion = requireNotNull(ModelPromptPolicyVersions.currentFor(input.kind)),
-        assets = grants, disclosedData = disclosure, includesQuestionCandidates = candidates,
-        includesSelectedQuestion = selected)
+        (if (selected) setOf(ModelEgressDataClass.CONFIRMED_QUESTION_DOCUMENT) else emptySet())
+    return copy(assets = grants, disclosedData = disclosure, includesQuestionCandidates = candidates, includesSelectedQuestion = selected)
 }
 
 @Serializable
@@ -309,12 +296,17 @@ data class ModelEgressManifest(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val includesSelectedQuestion: Boolean = false,
+    /** A new chat send permits retrieved question text and inspection of figures generated for that send. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val allowsTutorToolQuestionContext: Boolean = false,
 ) {
     init {
         require(schemaVersion in MIN_SUPPORTED_SCHEMA_VERSION..CURRENT_SCHEMA_VERSION) {
             "Unsupported egress manifest schema"
         }
         require(schemaVersion >= 8 || !includesSelectedQuestion) { "Selected-question scope requires schema eight" }
+        require(!allowsTutorToolQuestionContext || (schemaVersion >= 8 && authorizedTaskKinds == setOf(ModelTaskKind.TUTOR_LOBBY)))
         require(schemaVersion >= QUESTION_CANDIDATE_SCHEMA_VERSION || !includesQuestionCandidates) {
             "Legacy egress manifests cannot cover a bound-question candidate menu"
         }

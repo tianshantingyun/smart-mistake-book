@@ -39,6 +39,7 @@ internal suspend fun runTutorJavascript(
     stateJson: String?,
     runTool: suspend (TutorToolCall) -> TutorToolOutcome,
     runAction: suspend (TutorLocalActionRequest) -> TutorLobbyLocalActionOutcome,
+    allowHostCalls: Boolean = true,
 ): TutorJavascriptRunResult {
     fun failure(kind: String, message: String) = TutorJavascriptRunResult(
         TutorToolOutcome(TutorToolName.RUN_JAVASCRIPT, false,
@@ -101,6 +102,9 @@ internal suspend fun runTutorJavascript(
                         true, "JavaScript 已执行。", dataJson = value), nextState)
                 }
                 "yield" -> {
+                    if (!allowHostCalls) {
+                        return failure("JAVASCRIPT_HOST_CALL_UNAVAILABLE", "此任务的 JavaScript 用于当前题的计算，请直接返回计算结果。")
+                    }
                     if (payload["index"]?.jsonPrimitive?.intOrNull != history.size) {
                         return failure("JAVASCRIPT_NONDETERMINISTIC_REPLAY", "JavaScript 重放调用顺序发生变化。")
                     }

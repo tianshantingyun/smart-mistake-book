@@ -27,6 +27,34 @@ import org.junit.Test
 class OpenAiSseTransportTest {
 
     @Test
+    fun streamingRequestCanReceiveAnOrdinaryNativeToolCompletion() = runBlocking {
+        val completion = """{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"SAVE_TO_NOTEBOOK","arguments":"{}"}}]}}]}"""
+        val response = SseDeliveringCall(200, "application/json", "  \n$completion")
+            .awaitBoundedSseResponse(OpenAiChatCompletionsProtocol) {}
+        assertEquals(completion, response.body.trim())
+        assertNull(response.streamChunks)
+        val input = com.tingyun.smartmistakebook.core.model.TutorLobbyInput("conv", 1, "保存这道题")
+        val round = OpenAiChatCompletionsProtocol.parseCompletion(response.body, input, "model")
+            as com.tingyun.smartmistakebook.core.model.TutorToolRequestsOutput
+        assertEquals("SAVE_TO_NOTEBOOK", round.localActions.single().action.name)
+    }
+
+    @Test
+    fun crlfFramesPublishProgressAndTextMentioningDoneDoesNotEndTheStream() = runBlocking {
+        val first = "data: [DONE]" + "a".repeat(10_000)
+        val stream = listOf(
+            """data: {"choices":[{"delta":{"content":"$first"}}]}""",
+            """data: {"choices":[{"delta":{"content":"随后正文"},"finish_reason":"stop"}]}""",
+            "data: [DONE]",
+        ).joinToString("\r\n\r\n", postfix = "\r\n\r\n")
+        val live = mutableListOf<String>()
+        val response = SseDeliveringCall(200, "text/event-stream", stream)
+            .awaitBoundedSseResponse(OpenAiChatCompletionsProtocol, onContentDelta = { live.add(it) }) {}
+        assertEquals(listOf(first, "随后正文"), live)
+        assertEquals(live, response.streamChunks)
+    }
+
+    @Test
     fun streamedSseResponseIsSplitIntoChunksAndReconstructed() = runBlocking {
         val sseBody = buildString {
             append("data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":\"}}]}\n\n")

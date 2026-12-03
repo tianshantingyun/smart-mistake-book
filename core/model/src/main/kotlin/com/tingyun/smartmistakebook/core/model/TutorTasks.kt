@@ -271,6 +271,9 @@ data class TutorPlanInput(
     override val isAgentConsentEligible: Boolean
         get() = true
 
+    override val requestsImageBytes: Boolean
+        get() = !agentContext?.feedbackImages.isNullOrEmpty()
+
     /**
      * `model_task` 的槽键主语 = **会话 id**（K1c）：一个会话一个模型任务槽空间。
      *
@@ -515,7 +518,7 @@ data class TutorRespondInput(
      * capture 题图走的正是同一条全局同意通道，因此不需要逐次披露清单。
      */
     override val requestsImageBytes: Boolean
-        get() = studentImageAssetRefs.isNotEmpty()
+        get() = studentImageAssetRefs.isNotEmpty() || !agentContext?.feedbackImages.isNullOrEmpty()
 
     init {
         sessionId.requireSafeModelText("Tutor response session id", ModelTaskRequest.MAX_ID_CHARS, false)
@@ -1096,7 +1099,7 @@ private fun String.requireTutorRespondText(label: String, maxChars: Int) {
 internal fun String.requireTutorSceneText(label: String, maxChars: Int, allowLineBreaks: Boolean) {
     requireSafeModelText(label, maxChars, allowLineBreaks)
     StudentFacingLanguagePolicy.requirePlainLanguage(this, label)
-    require(!TUTOR_SCENE_HTML.containsMatchIn(this)) { "$label contains HTML" }
+    require(!SafeInlineMarkdown.containsHtml(this)) { "$label contains HTML" }
     require(!TUTOR_SCENE_CODE_MARKUP.containsMatchIn(this)) { "$label contains code markup" }
     require(!TUTOR_SCENE_MARKDOWN_LINK.containsMatchIn(this)) { "$label contains a Markdown link" }
     require(!TUTOR_SCENE_REFERENCE_LINK.containsMatchIn(this)) { "$label contains a reference link" }
@@ -1104,7 +1107,6 @@ internal fun String.requireTutorSceneText(label: String, maxChars: Int, allowLin
     require(!SafeInlineMarkdown.BARE_URL.containsMatchIn(this)) { "$label contains a URL" }
 }
 
-private val TUTOR_SCENE_HTML = Regex("(?is)<!--|<\\s*/?\\s*[a-z][^>]*>")
 private val TUTOR_SCENE_CODE_MARKUP = Regex("`|~~~")
 private val TUTOR_SCENE_MARKDOWN_LINK = Regex(
     """!?\[[^\r\n]{0,256}]\s*\([^\r\n)]{0,2048}\)""",

@@ -102,10 +102,27 @@ class TutorLobbyTasksTest {
     }
 
     @Test
+    fun inequalitiesAcrossParagraphsSurviveValidationStorageAndRendering() {
+        val body = """因为 ${'$'}a<b${'$'}，乘以负数后方向反转。
+
+            |例如 ${'$'}-2>-3${'$'}，也可以写成 ${'$'}ac>bc${'$'}。""".trimMargin()
+        val output = TutorLobbyOutput(
+            conversationId = "tutor-lobby", messageOrdinal = 2,
+            messageMarkdown = body, modelVersion = "model-v1",
+        )
+
+        assertEquals(output, ModelTaskCodec.decodeOutput(ModelTaskCodec.encodeOutput(output)))
+        assertTrue(SafeInlineMarkdown.parse(body).contains(InlineToken.Formula("a<b")))
+    }
+
+    @Test
     fun lobbyRejectsActiveHtmlLinksAndUrlsInBody() {
         // C1：Lobby 终稿切 richtext 前必须与 Respond 同强度——正文不得含 HTML/链接/URL。
         listOf(
             "<div>答案</div>",
+            "<span title=\"比较 a>b\" hidden>答案</span>",
+            "比较大小之后 <img\nalt='图' />",
+            "比较大小之后 <!-- 备注 -->",
             "看这条链接 [说明](https://example.com)",
             "详见 https://example.com",
             "`inline code`",

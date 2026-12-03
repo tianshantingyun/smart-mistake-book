@@ -348,17 +348,20 @@ class TutorAgentToolWiringTest {
         )
         val agent = TutorAgentContext(knownFigureIds = listOf("figure-1"))
 
-        val execution = runner.runTraced(
-            TutorToolCall(
-                tool = TutorToolName.READ_FIGURE,
-                rationale = "检查刚生成的配图",
-                parameters = mapOf("assetId" to "figure-1"),
-            ),
-            context(agent = agent),
+        val call = TutorToolCall(
+            tool = TutorToolName.READ_FIGURE,
+            rationale = "检查刚生成的配图",
+            parameters = mapOf("assetId" to "figure-1"),
         )
-
+        val execution = runner.runTraced(call, context(agent = agent))
         assertTrue(execution.outcome.ok)
         assertEquals(grant, execution.feedbackImage)
+        val unavailable = runner.runTraced(call, context(agent = agent).copy(readableFigureIds = emptySet()))
+        assertEquals("figure_not_disclosed", unavailable.outcome.errorKind)
+        val attachment = context(agent = TutorAgentContext()).copy(
+            attachedImageAssetIds = listOf(grant.assetId), readableFigureIds = setOf(grant.assetId),
+        )
+        assertEquals(grant, runner.runTraced(call, attachment).feedbackImage)
     }
 
     @Test

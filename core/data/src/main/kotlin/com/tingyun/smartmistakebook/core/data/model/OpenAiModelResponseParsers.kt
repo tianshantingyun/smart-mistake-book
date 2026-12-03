@@ -479,7 +479,7 @@ internal fun JsonObject.toTutorPlan(
         modelVersion = modelVersion,
         cycleOrdinal = input.cycleOrdinal,
         turnOrdinal = input.turnOrdinal,
-        attachedImages = optionalArray("attachedImages").map(JsonElement::toAttachedImage),
+        attachedImages = optionalArray("attachedImages", allowNull = true).map(JsonElement::toAttachedImage),
     )
 }
 
@@ -495,7 +495,7 @@ internal fun JsonObject.toTutorRespond(
         )
         .joinToString("") { "%02x".format(it) }
         .take(20)
-    val suggestedMoves = optionalArray("nextMoves").mapIndexed { index, element ->
+    val suggestedMoves = optionalArray("nextMoves", allowNull = true).mapIndexed { index, element ->
         val move = element.objectValue()
         move.requireOnlyKeys(TUTOR_MOVE_WIRE_KEYS)
         TutorSuggestedMove(
@@ -529,14 +529,14 @@ internal fun JsonObject.toTutorRespond(
         suggestedMoves = suggestedMoves,
         intentDecision = intentDecision,
         thinkingMarkdown = optionalString("thinkingMarkdown"),
-        attachedImages = optionalArray("attachedImages").map(JsonElement::toAttachedImage),
+        attachedImages = optionalArray("attachedImages", allowNull = true).map(JsonElement::toAttachedImage),
         boundQuestion = boundQuestion,
         teachingFigureOmission = optionalTeachingFigureOmission(),
         modelVersion = modelVersion,
     )
 }
 
-internal val TUTOR_TOOL_REQUESTS_WIRE_KEYS = setOf("intentDecision", "toolRequests", "localActions")
+internal val TUTOR_TOOL_REQUESTS_WIRE_KEYS = setOf("intentDecision", "toolRequests", "localActions", "messageMarkdown")
 
 /**
  * 一条工具调用的 args 白名单（**两条路由共用**）。
@@ -581,20 +581,26 @@ internal val TUTOR_TOOL_CALL_WIRE_KEYS =
 
 internal fun JsonObject.toTutorToolRequests(
     modelVersion: String,
+    defaultIntent: TutorIntentDecision? = null,
 ): TutorToolRequestsOutput {
     requireOnlyKeys(TUTOR_TOOL_REQUESTS_WIRE_KEYS)
+    // As with native tool calls, accompanying text is narration. Only a later final answer is saved.
+    val narration = this["messageMarkdown"]
+    if (narration != null && narration !is JsonNull && (narration !is JsonPrimitive || !narration.isString)) {
+        throw InvalidModelResponseException("tool narration must be text")
+    }
     return TutorToolRequestsOutput(
-        intentDecision = objectValue("intentDecision").toTutorIntentDecision(),
+        intentDecision = if ("intentDecision" !in this && defaultIntent != null) defaultIntent
+            else objectValue("intentDecision").toTutorIntentDecision(),
         calls = optionalArray("toolRequests")
-            ?.map { element ->
+            .map { element ->
                 val call = element.objectValue()
                 call.toTutorToolCall(
                     tool = enumValue(call.requiredString("tool")),
                 )
             }
             // 同名工具可以使用不同参数连续调用，完全相同的重放只保留一次。
-            ?.distinct()
-            ?: throw InvalidModelResponseException(),
+            .distinct(),
         localActions = optionalArray("localActions")
             .map(JsonElement::toLocalActionRequest)
             .distinctBy { it.action to it.parameters },
@@ -611,6 +617,27 @@ internal fun JsonObject.toTutorToolRequests(
  * 都以 [InvalidModelResponseException]（IllegalArgumentException）整条拒。
  */
 internal fun JsonObject.toTutorToolCall(tool: TutorToolName): TutorToolCall {
+    val arguments = if (tool == TutorToolName.GENERATE_FIGURE) normalizeFigureArguments() else this
+    return arguments.parseTutorToolCall(tool)
+}
+
+// Some providers group drawing fields with the subject filter inside "parameters".
+// Accept only unambiguous copies of the same drawing fields, then apply the usual validators.
+private val GROUPED_FIGURE_FIELDS = setOf(
+    "terms", "kind", "description", "method", "program", "imageOperation", "imagePrompt", "stateJson",
+)
+
+private fun JsonObject.normalizeFigureArguments(): JsonObject {
+    val parameters = this["parameters"] as? JsonObject ?: return this
+    val grouped = parameters.filterKeys { it in GROUPED_FIGURE_FIELDS }
+    if (grouped.isEmpty()) return this
+    if (grouped.any { (key, value) -> containsKey(key) && get(key) != value }) {
+        throw InvalidModelResponseException("conflicting fields in GENERATE_FIGURE arguments")
+    }
+    return JsonObject(this + grouped + ("parameters" to JsonObject(parameters - grouped.keys)))
+}
+
+private fun JsonObject.parseTutorToolCall(tool: TutorToolName): TutorToolCall {
     requireOnlyKeys(TUTOR_TOOL_CALL_WIRE_KEYS)
     return TutorToolCall(
         tool = tool,

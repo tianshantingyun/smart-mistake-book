@@ -54,6 +54,21 @@ class TutorLocalActionParserTest {
     }
 
     @Test
+    fun notebookRequestCanIncludeAPreliminaryMessageWithoutBecomingTheAnswer() {
+        val payload = parseObject("""
+            {"intentDecision":{"intent":"MISTAKE_NOTEBOOK_LOOKUP","confidence":0.95,
+             "explicitActionRequest":true,"memoryPreference":"UNCHANGED",
+             "requestedLocalCapability":"READ_MISTAKE_NOTEBOOK","lookupTerms":["函数"]},
+             "messageMarkdown":"我先查一下。","toolRequests":[{"tool":"NOTEBOOK_READ",
+             "rationale":"学生要查函数题","terms":["函数"]}]}
+        """)
+        val output = OpenAiModelTaskAdapters.parse(payload, lobbyInput(), "model-1") as TutorToolRequestsOutput
+        assertEquals(TutorToolName.NOTEBOOK_READ, output.calls.single().tool)
+        assertEquals(listOf("函数"), output.calls.single().terms)
+        assertTrue(output.localActions.isEmpty())
+    }
+
+    @Test
     fun routeBCombinesToolsAndMultipleLocalActionsInOneRound() {
         val output = OpenAiModelTaskAdapters.parse(
             payload = parseObject(

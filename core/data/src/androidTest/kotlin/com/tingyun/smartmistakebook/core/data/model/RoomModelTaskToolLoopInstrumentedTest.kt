@@ -17,6 +17,13 @@ import com.tingyun.smartmistakebook.core.model.ModelEgressManifest
 import com.tingyun.smartmistakebook.core.model.ModelEgressPurpose
 import com.tingyun.smartmistakebook.core.model.ModelGatewayEvent
 import com.tingyun.smartmistakebook.core.domain.ModelGateway
+import com.tingyun.smartmistakebook.core.domain.VisualExecutionEngine
+import com.tingyun.smartmistakebook.core.domain.VisualExecutionRequest
+import com.tingyun.smartmistakebook.core.domain.VisualExecutionResult
+import com.tingyun.smartmistakebook.core.model.DetailedSolutionInput
+import com.tingyun.smartmistakebook.core.model.FrozenExportQuestion
+import com.tingyun.smartmistakebook.core.model.SolutionBasis
+import com.tingyun.smartmistakebook.core.model.solutionQuestionSha256
 import com.tingyun.smartmistakebook.core.domain.TutorLocalActionExecutor
 import com.tingyun.smartmistakebook.core.model.TutorLocalAction
 import com.tingyun.smartmistakebook.core.model.TutorLocalActionRequest
@@ -35,7 +42,7 @@ import com.tingyun.smartmistakebook.core.model.FigureGenerationCapabilities
 import com.tingyun.smartmistakebook.core.model.FigureGenerationMethod
 import com.tingyun.smartmistakebook.core.model.RelatedProblemCandidate
 import com.tingyun.smartmistakebook.core.model.SubjectKind
-import com.tingyun.smartmistakebook.core.model.TRUNCATED_OUTCOME_NOTE
+import com.tingyun.smartmistakebook.core.model.ModelEgressDataClass
 import com.tingyun.smartmistakebook.core.model.TutorIntentDecision
 import com.tingyun.smartmistakebook.core.model.TutorLobbyOutput
 import com.tingyun.smartmistakebook.core.model.TutorMemoryPreference
@@ -60,6 +67,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,7 +79,7 @@ import org.junit.runner.RunWith
 /**
  * 工具环协议行为测试（spec model-intent-routing §3.1）：假网关第 1 轮返回
  * toolRequests、本地执行后第 2 轮返回最终回答——断言执行器被调用、派遣两次、
- * 终态正确；以及模型在工具轮配额（MAX_TOOL_ROUNDS=5）用尽后仍不作答时
+ * 终态正确；以及模型在工具轮配额用尽后仍不作答时
  * 必须快速失败，绝不允许违规输出变成 SUCCEEDED。
  */
 @RunWith(AndroidJUnit4::class)
@@ -113,7 +122,7 @@ class RoomModelTaskToolLoopInstrumentedTest {
         }
     }
 
-    private fun request(): ModelTaskRequest {
+    private fun request(provider: ProviderCapabilitySnapshot = this.provider): ModelTaskRequest {
         val input = com.tingyun.smartmistakebook.core.model.TutorLobbyInput(
             conversationId = "tool-loop-conversation",
             messageOrdinal = 1,
@@ -132,6 +141,7 @@ class RoomModelTaskToolLoopInstrumentedTest {
                 approvedAtEpochMillis = 1_000L,
                 assets = emptyList(),
                 disclosedData = ModelEgressManifest.TUTOR_LOBBY_DISCLOSURE,
+                allowsTutorToolQuestionContext = true,
             )
         } else {
             null
@@ -144,10 +154,7 @@ class RoomModelTaskToolLoopInstrumentedTest {
         )
     }
 
-    /**
-     * 题轮派遣，且本轮**带候选菜单**：披露集合因此覆盖 `RELATED_QUESTION_CANDIDATES`，
-     * `NOTEBOOK_READ` 才会逐条列出别的题的标题（F5 的两档之一）。
-     */
+    /** 带候选题的追问，用来检查错题检索结果的逐轮回传。 */
     private fun questionRoundRequest(): ModelTaskRequest {
         val input = TutorRespondInput(
             sessionId = "tool-loop-session",
@@ -238,30 +245,19 @@ class RoomModelTaskToolLoopInstrumentedTest {
         modelVersion = "tool-loop-model-v1",
     )
 
-    /**
-     * 轮内总预算的**接线**证明（spec model-intent-routing §3.1）。
-     *
-     * 单工具上限管不到"一轮加起来"，所以这条测试让一个工具产出超过轮预算的结果：
-     * 三条长标题的错题让 `NOTEBOOK_READ` 的摘要超过 4k。若仓库层不再走
-     * `tutorToolRoundResult`（即再原样塞回 outcomes），这条测试会因为第二轮的
-     * 结果超预算且没有截断说明而变红——纯函数单测抓不到这个缺口。
-     *
-     * **车为什么要换到题轮**（F5）：错题本条目标题属于 `RELATED_QUESTION_CANDIDATES`，
-     * 只有本轮披露集合覆盖它时 `NOTEBOOK_READ` 才逐条列出标题。大厅轮的披露集合把它列为
-     * 禁止，产出形态只剩"条数 + 检索词"——再长的标题也撑不出一个超预算的结果，用大厅轮
-     * 就测不到这条接线了。三条断言逐字未动，换的只是承载体：本轮带候选菜单的题轮。
-     */
     @Test
-    fun aRoundWhoseResultsExceedTheBudgetIsTrimmedBeforeItIsCarriedForward() = runBlocking {
+    fun notebookPageLargerThanTheFormerRoundBudgetReachesTheNextDispatchInFull() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val databaseName = "tool-loop-round-budget-${System.nanoTime()}.db"
         context.deleteDatabase(databaseName)
         val database = StudyDatabaseFactory.open(context, databaseName)
         try {
-            seedStudyFacts(context, database, databaseName, longTitledSeed())
+            seedStudyFacts(context, database, databaseName, longTitledSeed(count = 18))
             val gateway = ScriptedGateway(
                 respondProvider,
-                listOf(toolRequestOutput(), respondFinalAnswerOutput()),
+                listOf(toolRequestOutput().let { round ->
+                    round.copy(calls = listOf(round.calls.single().copy(parameters = mapOf("limit" to "18"))))
+                }, respondFinalAnswerOutput()),
             )
             val repository = com.tingyun.smartmistakebook.core.data.model.RoomModelTaskRepository(
                 database = database,
@@ -272,72 +268,58 @@ class RoomModelTaskToolLoopInstrumentedTest {
             repository.execute(questionRoundRequest()).toList()
 
             val second = gateway.dispatchLog[1].input as TutorRespondInput
-            val outcomes = second.toolRoundResults.single().outcomes
-            val total = outcomes.sumOf { it.summaryMarkdown.length } + outcomes.size - 1
-            assertTrue(
-                "携带给下一轮的结果超预算：$total",
-                total <= TutorToolRoundResult.MAX_TOOL_ROUND_RESULT_CHARS,
-            )
-            assertTrue(
-                "超预算的部分必须说明自己被截断了，否则模型会当成完整结果读",
-                outcomes.any { it.summaryMarkdown.contains(TRUNCATED_OUTCOME_NOTE) },
-            )
+            val page = requireNotNull(second.toolRoundResults.single().outcomes.single().dataJson)
+            assertTrue(page.length > TutorToolRoundResult.MAX_TOOL_ROUND_RESULT_CHARS)
+            val items = parseObject(page).getValue("items").jsonArray
+            val expectedIds = (1..18).map { "budget-entry-$it" }.toSet()
+            assertEquals(expectedIds, items.map { it.jsonObject.getValue("entryId").jsonPrimitive.content }.toSet())
+            assertTrue(OpenAiModelTaskAdapters.prompt(second).contains(page))
         } finally {
             database.close()
             context.deleteDatabase(databaseName)
         }
     }
 
-    /**
-     * 无题轮的错题本读取不点名任何一条目（F5 的**仓库接线**证明）。
-     *
-     * 大厅的披露集合把 `RELATED_QUESTION_CANDIDATES` / `CONFIRMED_QUESTION_DOCUMENT` 列为禁止，
-     * 逐条列出别的题的标题就是清单少报。这条用例走完整接线（请求 → 仓库 → 工具环 → runner）：
-     * 判据若没从请求传到执行器（或传反），下面的断言就会转红。同时钉住"放行但收紧"——无题轮
-     * 仍然放行 NOTEBOOK_READ（学生问"错题本里有没有"要有工具可用），只是产出只剩条数与检索词。
-     */
     @Test
-    fun aLobbyRoundNotebookReadNamesNoEntry() = runBlocking {
+    fun aLobbyNotebookLookupDeclaresRetrievedEntriesInTheNextDispatch() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val databaseName = "tool-loop-lobby-notebook-${System.nanoTime()}.db"
         context.deleteDatabase(databaseName)
         val database = StudyDatabaseFactory.open(context, databaseName)
         try {
             seedStudyFacts(context, database, databaseName, longTitledSeed())
-            val gateway =
-                ScriptedGateway(provider, listOf(toolRequestOutput(), finalAnswerOutput()))
+            val external = provider.copy(executionLocation = ModelExecutionLocation.EXTERNAL_PROVIDER)
+            val gateway = ScriptedGateway(external, listOf(toolRequestOutput(), finalAnswerOutput()))
             val repository = com.tingyun.smartmistakebook.core.data.model.RoomModelTaskRepository(
                 database = database,
                 gateway = gateway,
                 clock = { 2_000L },
                 knowledgeBaseAvailability = readyKnowledgeBaseAvailability(),
             )
-            repository.execute(request()).toList()
-
-            val second = gateway.dispatchLog[1].input as TutorLobbyInput
-            val outcome = second.toolRoundResults.single().outcomes.single()
+            val completed = repository.execute(request(external)).toList().last()
+            assertEquals(completed.failure?.message, ModelTaskStatus.SUCCEEDED, completed.status)
+            val first = gateway.dispatchLog.first()
+            val second = gateway.dispatchLog.last()
+            val outcome = (second.input as TutorLobbyInput).toolRoundResults.single().outcomes.single()
             assertEquals(TutorToolName.NOTEBOOK_READ, outcome.tool)
-            assertTrue("无题轮仍要放行这个读工具：${outcome.errorKind}", outcome.ok)
-            val text = outcome.summaryMarkdown
-            assertTrue("命中了三条就得说三条，模型才知道有没有命中: $text", text.contains("3 条"))
-            assertFalse(
-                "别的题的标题不得随请求下发（大厅清单把它列为禁止）: $text",
-                text.contains("二次函数综合题"),
-            )
+            assertTrue(outcome.ok)
+            assertTrue(outcome.summaryMarkdown.contains("二次函数综合题"))
+            assertEquals(3, parseObject(requireNotNull(outcome.dataJson)).getValue("items").jsonArray.size)
+            assertFalse(ModelEgressDataClass.RELATED_QUESTION_CANDIDATES in requireNotNull(first.egressManifest).disclosedData)
+            assertTrue(ModelEgressDataClass.RELATED_QUESTION_CANDIDATES in requireNotNull(second.egressManifest).disclosedData)
         } finally {
             database.close()
             context.deleteDatabase(databaseName)
         }
     }
 
-    /** 三条长标题错题：足以让 `NOTEBOOK_READ`（单次最多 6 条）的摘要超过轮预算。 */
-    private fun longTitledSeed(): StudySeedBundle {
+    private fun longTitledSeed(count: Int = 3): StudySeedBundle {
         val longTitle = "二次函数综合题".repeat(200)
         return StudySeedBundle(
-            problems = (1..3).map { index ->
+            problems = (1..count).map { index ->
                 ProblemSeedRecord("budget-problem-$index", "budget-fingerprint-$index", "MATH", 1_000)
             },
-            revisions = (1..3).map { index ->
+            revisions = (1..count).map { index ->
                 ProblemRevisionSeedRecord(
                     revisionId = "budget-revision-$index",
                     problemId = "budget-problem-$index",
@@ -353,7 +335,7 @@ class RoomModelTaskToolLoopInstrumentedTest {
                     createdAtEpochMillis = 2_000,
                 )
             },
-            practiceUnits = (1..3).map { index ->
+            practiceUnits = (1..count).map { index ->
                 PracticeUnitSeedRecord(
                     practiceUnitId = "budget-unit-$index",
                     problemId = "budget-problem-$index",
@@ -366,7 +348,7 @@ class RoomModelTaskToolLoopInstrumentedTest {
                     createdAtEpochMillis = 3_000,
                 )
             },
-            errorBookEntries = (1..3).map { index ->
+            errorBookEntries = (1..count).map { index ->
                 ErrorBookEntrySeedRecord(
                     entryId = "budget-entry-$index",
                     practiceUnitId = "budget-unit-$index",
@@ -378,6 +360,48 @@ class RoomModelTaskToolLoopInstrumentedTest {
                 )
             },
         )
+    }
+
+    @Test
+    fun detailedSolutionReceivesItsCalculationResultBeforeItIsSaved() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val databaseName = "detailed-calculation-${System.nanoTime()}.db"
+        val database = StudyDatabaseFactory.open(context, databaseName)
+        try {
+            val question = QuestionDocument("q", blocks = listOf(ContentBlock.Paragraph("stem", "1+1=?")))
+            val basis = SolutionBasis("rev", solutionQuestionSha256(question, emptyList()))
+            val input = DetailedSolutionInput(FrozenExportQuestion(1, "entry", basis, question))
+            val request = ModelTaskRequest(requestId = "calculation-test", input = input, occurredAtEpochMillis = 1_000L,
+                agentConsentGranted = true)
+            val round = OpenAiModelTaskAdapters.parse(parseObject(
+                """{"toolRequests":[{"tool":"RUN_JAVASCRIPT","terms":[],"rationale":"核验加法","script":"return 1+1;"}]}""",
+            ), input, "model")
+            val answer = OpenAiModelTaskAdapters.parse(parseObject(
+                """{"finalAnswerMarkdown":"2","steps":[{"type":"paragraph","markdown":"1+1=2"}],"toolRequests":[]}""",
+            ), input, "model")
+            val gateway = ScriptedGateway(provider.copy(supportedTasks = setOf(input.kind),
+                executionLocation = ModelExecutionLocation.EXTERNAL_PROVIDER), listOf(round, answer))
+            var executions = 0
+            val engine = object : VisualExecutionEngine {
+                override suspend fun execute(request: VisualExecutionRequest): VisualExecutionResult {
+                    executions++
+                    return VisualExecutionResult.Computed("""{"kind":"complete","consumed":0,"value":2,"stateUpdated":false}""")
+                }
+                override fun close() = Unit
+            }
+            val repository = RoomModelTaskRepository(database = database, gateway = gateway, clock = { 2_000L },
+                knowledgeBaseAvailability = readyKnowledgeBaseAvailability(), visualEngine = engine)
+            val result = repository.execute(request).toList().last()
+            assertEquals(result.failure?.message, ModelTaskStatus.SUCCEEDED, result.status)
+            assertEquals(answer, result.output)
+            assertEquals(1, executions)
+            val inputs = gateway.dispatchLog.map { it.input as DetailedSolutionInput }
+            assertEquals(listOf(TutorToolName.RUN_JAVASCRIPT), inputs.first().toolDeclarations)
+            assertEquals("2", inputs.last().toolRoundResults.single().outcomes.single().dataJson)
+        } finally {
+            database.close()
+            context.deleteDatabase(databaseName)
+        }
     }
 
     @Test
@@ -409,7 +433,7 @@ class RoomModelTaskToolLoopInstrumentedTest {
     }
 
     @Test
-    fun fiveActionOnlyRoundsLeaveTheSixthDispatchWithNoToolOrActionAdvertisement() = runBlocking {
+    fun actionOnlyRoundsStopAdvertisingAtTheSharedRoundLimit() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val databaseName = "action-only-budget-${System.nanoTime()}.db"
         val database = StudyDatabaseFactory.open(context, databaseName)
@@ -435,17 +459,17 @@ class RoomModelTaskToolLoopInstrumentedTest {
             )
             val completed = repository.execute(request()).toList().last()
             assertEquals(ModelTaskStatus.SUCCEEDED, completed.status)
-            assertEquals(6, gateway.dispatchCount)
+            assertEquals(TutorToolRoundResult.MAX_TOOL_ROUNDS + 1, gateway.dispatchCount)
             val finalInput = gateway.dispatchLog.last().input as TutorLobbyInput
-            assertEquals(5, finalInput.toolRoundsUsed)
+            assertEquals(TutorToolRoundResult.MAX_TOOL_ROUNDS, finalInput.toolRoundsUsed)
             assertTrue(finalInput.toolRoundResults.isEmpty())
-            assertEquals(5, finalInput.localActionOutcomes.size)
+            assertEquals(minOf(TutorToolRoundResult.MAX_TOOL_ROUNDS, TutorLobbyInput.MAX_LOCAL_ACTION_OUTCOMES), finalInput.localActionOutcomes.size)
             val capabilities = com.tingyun.smartmistakebook.core.model.TutorCapabilitySnapshot.forRound(finalInput)
             assertTrue(capabilities.tools.isEmpty())
             assertTrue(capabilities.localActions.isEmpty())
             assertFalse(OpenAiModelProtocol.declaresNativeTools(finalInput))
             assertTrue(com.tingyun.smartmistakebook.core.model.TutorCapabilitySnapshot.forRound(
-                finalInput.copy(toolRoundsUsed = 4, toolDeclarations = emptyList()),
+                gateway.dispatchLog[gateway.dispatchLog.lastIndex - 1].input,
             ).localActions.isNotEmpty())
         } finally {
             database.close()
@@ -922,14 +946,9 @@ class RoomModelTaskToolLoopInstrumentedTest {
             repository.execute(request()).toList()
 
             val second = gateway.dispatchLog[1].input as TutorLobbyInput
-            assertEquals(
-                (
-                    com.tingyun.smartmistakebook.core.domain.TUTOR_TOOL_DECLARATIONS -
-                        com.tingyun.smartmistakebook.core.model.TutorToolName.GENERATE_FIGURE
-                    ).toList(),
-                second.toolDeclarations,
-            )
-            assertEquals(7, second.toolDeclarations.size)
+            val unavailable = setOf(TutorToolName.GENERATE_FIGURE, TutorToolName.READ_FIGURE, TutorToolName.RUN_JAVASCRIPT)
+            assertEquals(com.tingyun.smartmistakebook.core.domain.TUTOR_TOOL_DECLARATIONS - unavailable,
+                second.toolDeclarations.toSet())
         } finally {
             database.close()
             context.deleteDatabase(databaseName)

@@ -359,6 +359,9 @@ internal class RoomTutorToolRunner(
         val allowsLocalExplanationWithoutSavedQuestion: Boolean = false,
         /** 本轮学生附图（规范资产 id）；JS 内 callAction(SAVE_TO_NOTEBOOK) 也用它。 */
         val attachedImageAssetIds: List<String> = emptyList(),
+        val allowJavascriptHostCalls: Boolean = true,
+        val readableFigureIds: Set<String>? = null,
+        val allowGeneratedFigureFeedback: Boolean = true,
     ) {
         init {
             require(attentionFactor in 0.0..1.0) { "Attention factor must be in 0..1" }
@@ -693,10 +696,10 @@ internal class RoomTutorToolRunner(
         val assetId = call.parameters["assetId"]
             ?: return TutorToolExecution(TutorToolOutcome(call.tool, false,
                 "请提供本轮已披露的配图 id。", errorKind = "invalid_parameters"))
-        val disclosed = context.agentContext?.knownFigureIds.orEmpty() +
+        val disclosed = context.attachedImageAssetIds + context.agentContext?.knownFigureIds.orEmpty() +
             context.agentContext?.feedbackImages.orEmpty().map { it.assetId } +
             listOfNotNull(context.selectedQuestion).flatMap { it.sourceImages.map(ModelEgressAssetGrant::assetId) }
-        if (assetId !in disclosed) {
+        if (assetId !in disclosed || context.readableFigureIds?.contains(assetId) == false) {
             return TutorToolExecution(TutorToolOutcome(call.tool, false,
                 "这张图不在本轮已披露范围内，未读取。", errorKind = "figure_not_disclosed"))
         }
@@ -778,7 +781,12 @@ internal class RoomTutorToolRunner(
                 nestedFeedback[grant.assetId] = grant
                 nestedFigureIds += grant.assetId
             }
-            execution.figure?.figureId?.let(nestedFigureIds::add)
+            execution.figure?.figureId?.let { id ->
+                nestedFigureIds.add(id)
+                if (running.allowGeneratedFigureFeedback) {
+                    running = running.copy(readableFigureIds = running.readableFigureIds?.plus(id))
+                }
+            }
             execution.subjects.forEach(nestedSubjects::add)
             execution.selectedSubject?.let { subject ->
                 nestedSelectedSubject = subject
@@ -814,6 +822,7 @@ internal class RoomTutorToolRunner(
         }
         val result = runTutorJavascript(
             engine = engine,
+            allowHostCalls = context.allowJavascriptHostCalls,
             script = script,
             stateJson = initialJavascriptState,
             runTool = { nested ->

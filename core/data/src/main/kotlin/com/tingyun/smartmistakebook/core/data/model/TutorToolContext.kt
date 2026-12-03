@@ -3,6 +3,7 @@ package com.tingyun.smartmistakebook.core.data.model
 import com.tingyun.smartmistakebook.core.data.study.RoomTutorToolRunner
 import com.tingyun.smartmistakebook.core.data.study.TutorKnowledgeCodeRegistry
 import com.tingyun.smartmistakebook.core.model.ModelTaskInput
+import com.tingyun.smartmistakebook.core.model.DetailedSolutionInput
 import com.tingyun.smartmistakebook.core.model.TutorConversationIds
 import com.tingyun.smartmistakebook.core.model.TutorLobbyInput
 import com.tingyun.smartmistakebook.core.model.TutorPlanInput
@@ -24,6 +25,8 @@ internal fun tutorToolContext(
     requestId: String,
     allowsExtendedResult: Boolean,
     sessionKnowledgeCodeRegistry: TutorKnowledgeCodeRegistry?,
+    readableFigureIds: Set<String>? = null,
+    allowGeneratedFigureFeedback: Boolean = true,
 ): RoomTutorToolRunner.Context {
     val respond = input as? TutorRespondInput
     val plan = input as? TutorPlanInput
@@ -61,6 +64,9 @@ internal fun tutorToolContext(
         currentQuestionDocument = respond?.questionDocument ?: plan?.questionDocument,
         allowsLocalExplanationWithoutSavedQuestion = lobby?.isLearningProposal == false,
         attachedImageAssetIds = input.attachedImageAssetIdsForActions(),
+        allowJavascriptHostCalls = input !is DetailedSolutionInput,
+        readableFigureIds = readableFigureIds,
+        allowGeneratedFigureFeedback = allowGeneratedFigureFeedback,
     )
 }
 

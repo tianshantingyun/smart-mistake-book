@@ -106,7 +106,7 @@ data class TutorLobbyInput(
 
     /** 消息带图时要求 provider 具备图片输入能力（Lobby 不在 agent-eligible 集合内，此位只驱动能力门）。 */
     override val requestsImageBytes: Boolean
-        get() = sourceImageAssetRefs.isNotEmpty() || contextImageAssetRefs.isNotEmpty()
+        get() = sourceImageAssetRefs.isNotEmpty() || contextImageAssetRefs.isNotEmpty() || !agentContext?.feedbackImages.isNullOrEmpty()
 
     init {
         conversationId.requireSafeModelText(

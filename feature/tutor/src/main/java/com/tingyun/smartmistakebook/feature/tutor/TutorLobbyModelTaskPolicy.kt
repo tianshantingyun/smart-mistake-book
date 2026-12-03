@@ -4,7 +4,7 @@ import com.tingyun.smartmistakebook.core.domain.LobbyMessageImage
 import com.tingyun.smartmistakebook.core.model.CaptureSourceAssetRef
 import com.tingyun.smartmistakebook.core.model.ModelEgressAssetGrant
 import com.tingyun.smartmistakebook.core.domain.TUTOR_TOOL_DECLARATIONS
-import com.tingyun.smartmistakebook.core.model.ModelEgressDataClass
+import com.tingyun.smartmistakebook.core.model.forTutorInput
 import com.tingyun.smartmistakebook.core.model.TutorRoundDisclosure
 import com.tingyun.smartmistakebook.core.model.ModelEgressManifest
 import com.tingyun.smartmistakebook.core.model.ModelEgressPurpose
@@ -159,12 +159,9 @@ internal fun buildTutorLobbyRequest(
                     height = image.height,
                 )
             },
-            // 披露只走 TutorRoundDisclosure 这一条口径（大厅＝无题轮、无候选菜单）。
-            disclosedData = TutorRoundDisclosure.noQuestionRound(
-                includesImage = includesImage,
-            ) + if (selectedQuestion != null) setOf(ModelEgressDataClass.CONFIRMED_QUESTION_DOCUMENT) else emptySet(),
-            includesSelectedQuestion = selectedQuestion != null,
-        )
+            disclosedData = TutorRoundDisclosure.noQuestionRound(includesImage = includesImage),
+            allowsTutorToolQuestionContext = true,
+        ).forTutorInput(input)
     } else {
         null
     }

@@ -164,6 +164,7 @@ data class TutorCapabilitySnapshot(
                 is TutorLobbyInput -> maxOf(input.toolRoundsUsed, input.toolRoundResults.size, input.agentContext?.roundsUsed ?: 0)
                 is TutorRespondInput -> maxOf(input.toolRoundResults.size, input.agentContext?.roundsUsed ?: 0)
                 is TutorPlanInput -> maxOf(input.toolRoundResults.size, input.agentContext?.roundsUsed ?: 0)
+                is DetailedSolutionInput -> maxOf(input.toolRoundResults.size, input.agentContext?.roundsUsed ?: 0)
                 else -> 0
             }
             val hasRoundBudget = roundsUsed < TutorToolRoundResult.MAX_TOOL_ROUNDS
@@ -171,6 +172,7 @@ data class TutorCapabilitySnapshot(
                 is TutorLobbyInput -> input.toolDeclarations
                 is TutorRespondInput -> input.toolDeclarations
                 is TutorPlanInput -> input.toolDeclarations
+                is DetailedSolutionInput -> input.toolDeclarations.filter { it == TutorToolName.RUN_JAVASCRIPT }
                 else -> emptyList()
             }
             return TutorCapabilitySnapshot(

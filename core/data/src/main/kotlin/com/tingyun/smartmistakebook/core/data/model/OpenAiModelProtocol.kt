@@ -282,7 +282,10 @@ internal object OpenAiModelProtocol {
                             "function",
                             buildJsonObject {
                                 put("name", tool.name)
-                                put("description", tool.nativePurposeDescription(figureMethods))
+                                val description = if (input is com.tingyun.smartmistakebook.core.model.DetailedSolutionInput &&
+                                    tool == TutorToolName.RUN_JAVASCRIPT) OpenAiDetailedSolutionProtocol.CALCULATION_DESCRIPTION
+                                else tool.nativePurposeDescription(figureMethods)
+                                put("description", description)
                                 put(
                                     "parameters",
                                     strictFunctionSchema(tool, disclosedCodes, figureMethods, input.agentContextSnapshot()?.subjects.orEmpty()),
@@ -465,7 +468,7 @@ internal object OpenAiModelProtocol {
                         })
                     }
                     if (tool == TutorToolName.RUN_JAVASCRIPT) {
-                        put("script", buildJsonObject { put("type", "string"); put("description", "通用 JavaScript 函数体，可调用 agent.callTool/agent.callAction，最终 return JSON") })
+                        put("script", buildJsonObject { put("type", "string"); put("description", "JavaScript 函数体，最终 return JSON") })
                     }
                     if (tool == TutorToolName.RUN_JAVASCRIPT || jsAdvertised) {
                         put("stateJson", buildJsonObject {

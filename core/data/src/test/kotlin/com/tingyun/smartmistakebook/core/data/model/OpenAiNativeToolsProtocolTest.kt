@@ -11,10 +11,12 @@ import com.tingyun.smartmistakebook.core.model.TutorToolCall
 import com.tingyun.smartmistakebook.core.model.TutorToolName
 import com.tingyun.smartmistakebook.core.model.TutorToolRequestsOutput
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -520,6 +522,46 @@ class OpenAiNativeToolsProtocolTest {
             input = respondInput(),
             modelVersion = "test-model-v1",
         )
+    }
+
+    @Test
+    fun figureCallAcceptsDrawingFieldsGroupedInsideParameters() {
+        val payload = parseObject("""
+            {"tool":"GENERATE_FIGURE","rationale":"用数轴比较位置","terms":[],
+             "parameters":{"subject":"数学","terms":[],"kind":"GENERATE_PROCESS",
+             "description":"展示相反数的位置","method":"JS","program":"return 1;"}}
+        """)
+        val call = payload.toTutorToolCall(TutorToolName.GENERATE_FIGURE)
+
+        assertEquals("return 1;", call.figureProgram)
+        assertEquals("JS", call.figureMethod?.name)
+        assertEquals("GENERATE_PROCESS", call.figureKind?.name)
+        assertEquals("展示相反数的位置", call.figureDescription)
+        assertEquals(mapOf("subject" to "数学"), call.parameters)
+    }
+
+    @Test
+    fun groupedFigureFieldsCannotOverrideConflictsOrBypassToolValidation() {
+        val base = parseObject("""
+            {"rationale":"画数轴","terms":[],"kind":"GENERATE_PROCESS",
+             "description":"数轴","method":"JS","program":"return 1;"}
+        """)
+        val invalidParameters = listOf(
+            """{"program":"different"}""",
+            """{"terms":["new"]}""",
+            """{"undeclared":"x"}""",
+            """{"imagePrompt":"unexpected"}""",
+        )
+        for (parameters in invalidParameters) {
+            val payload = JsonObject(base + ("parameters" to parseObject(parameters)))
+            assertThrows(parameters, IllegalArgumentException::class.java) {
+                payload.toTutorToolCall(TutorToolName.GENERATE_FIGURE)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseObject("""{"rationale":"查错题","parameters":{"program":"return 1;"}}""")
+                .toTutorToolCall(TutorToolName.NOTEBOOK_READ)
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)

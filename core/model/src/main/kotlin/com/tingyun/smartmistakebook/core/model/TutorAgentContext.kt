@@ -70,6 +70,7 @@ data class TutorAgentQuestion(
 }
 
 fun ModelTaskInput.agentContextSnapshot(): TutorAgentContext? = when (this) {
+    is DetailedSolutionInput -> agentContext
     is TutorLobbyInput -> agentContext
     is TutorPlanInput -> agentContext
     is TutorRespondInput -> agentContext
@@ -77,6 +78,7 @@ fun ModelTaskInput.agentContextSnapshot(): TutorAgentContext? = when (this) {
 }
 
 fun ModelTaskInput.withAgentContext(context: TutorAgentContext): ModelTaskInput = when (this) {
+    is DetailedSolutionInput -> copy(agentContext = context)
     is TutorLobbyInput -> copy(agentContext = context)
     is TutorPlanInput -> copy(agentContext = context)
     is TutorRespondInput -> copy(agentContext = context)
