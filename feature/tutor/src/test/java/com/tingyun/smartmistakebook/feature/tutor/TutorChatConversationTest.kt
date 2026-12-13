@@ -203,8 +203,8 @@ class TutorChatConversationTest {
     }
 
     @Test
-    fun historyKeepsOnlyTheMostRecentWholeExchangesWithinTheCountLimit() {
-        val taskCount = TutorRespondInput.MAX_PRIOR_MESSAGES + 2
+    fun historyKeepsEveryWholeExchangeWithoutACountLimit() {
+        val taskCount = 12
         val tasks = (1..taskCount).map { ordinal ->
             succeededResponse(
                 responseOrdinal = ordinal,
@@ -219,9 +219,8 @@ class TutorChatConversationTest {
             answerExposureKeys = emptySet(),
         ).recent
 
-        val firstRetainedOrdinal = taskCount - TutorRespondInput.MAX_PRIOR_MESSAGES + 1
         assertEquals(
-            (firstRetainedOrdinal..taskCount).map { ordinal ->
+            (1..taskCount).map { ordinal ->
                 "student-$ordinal" to "assistant-$ordinal"
             },
             history.map { it.studentMessage to it.assistantMarkdown },
@@ -229,9 +228,9 @@ class TutorChatConversationTest {
     }
 
     @Test
-    fun historyKeepsMostRecentWholeExchangesWithinTheCharacterLimit() {
-        val middleAssistant = "m".repeat(TutorRespondOutput.MAX_MESSAGE_MARKDOWN_CHARS - 1)
-        val newestAssistant = "n".repeat(TutorRespondOutput.MAX_MESSAGE_MARKDOWN_CHARS - 1)
+    fun historyKeepsEveryWholeExchangeWithoutACharacterLimit() {
+        val middleAssistant = "m".repeat(20_000)
+        val newestAssistant = "n".repeat(20_000)
         val tasks = listOf(
             succeededResponse(
                 responseOrdinal = 1,
@@ -258,6 +257,7 @@ class TutorChatConversationTest {
 
         assertEquals(
             listOf(
+                "older" to "exchange",
                 "m" to middleAssistant,
                 "n" to newestAssistant,
             ),
@@ -266,8 +266,8 @@ class TutorChatConversationTest {
     }
 
     @Test
-    fun historyDoesNotSkipAnOverBudgetExchangeToIncludeAnOlderOne() {
-        val almostMaximumAssistant = "n".repeat(TutorRespondOutput.MAX_MESSAGE_MARKDOWN_CHARS - 1)
+    fun historyDoesNotDropAnOlderExchangeWhenLaterRepliesAreLarge() {
+        val almostMaximumAssistant = "n".repeat(20_000)
         val tasks = listOf(
             succeededResponse(
                 responseOrdinal = 1,
@@ -277,7 +277,7 @@ class TutorChatConversationTest {
             succeededResponse(
                 responseOrdinal = 2,
                 studentMessage = "mm",
-                assistantMarkdown = "m".repeat(TutorRespondOutput.MAX_MESSAGE_MARKDOWN_CHARS - 1),
+                assistantMarkdown = "m".repeat(20_000),
             ),
             succeededResponse(
                 responseOrdinal = 3,
@@ -293,7 +293,11 @@ class TutorChatConversationTest {
         ).recent
 
         assertEquals(
-            listOf("n" to almostMaximumAssistant),
+            listOf(
+                "old" to "small exchange",
+                "mm" to "m".repeat(20_000),
+                "n" to almostMaximumAssistant,
+            ),
             history.map { it.studentMessage to it.assistantMarkdown },
         )
     }
@@ -590,26 +594,23 @@ class TutorChatConversationTest {
     }
 
     @Test
-    fun nextCycleMessageTruncationIsStableByCountAndWholeMessageBudget() {
-        val lastOrdinal = TutorPlanInput.MAX_PRIOR_CYCLE_STUDENT_MESSAGES + 2
+    fun nextCycleKeepsEveryEarlierStudentMessageWithoutCountOrCharacterCaps() {
+        val lastOrdinal = 12
         val countLimited = (1..lastOrdinal)
             .map { ordinal ->
                 succeededResponse(responseOrdinal = ordinal, studentMessage = "student-$ordinal")
             }
-        val firstRetainedOrdinal =
-            lastOrdinal - TutorPlanInput.MAX_PRIOR_CYCLE_STUDENT_MESSAGES + 1
         assertEquals(
-            (firstRetainedOrdinal..lastOrdinal)
-                .map { ordinal -> "student-$ordinal" },
+            (1..lastOrdinal).map { ordinal -> "student-$ordinal" },
             priorCycleStudentMessages(countLimited.shuffled(kotlin.random.Random(7))),
         )
 
-        val fullMessage = "问".repeat(TutorRespondInput.MAX_STUDENT_MESSAGE_CHARS)
+        val fullMessage = "问".repeat(20_000)
         val characterLimited = (1..6).map { ordinal ->
             succeededResponse(responseOrdinal = ordinal, studentMessage = "$ordinal${fullMessage.drop(1)}")
         }
         assertEquals(
-            (2..6).map { ordinal -> "$ordinal${fullMessage.drop(1)}" },
+            (1..6).map { ordinal -> "$ordinal${fullMessage.drop(1)}" },
             priorCycleStudentMessages(characterLimited.reversed()),
         )
     }

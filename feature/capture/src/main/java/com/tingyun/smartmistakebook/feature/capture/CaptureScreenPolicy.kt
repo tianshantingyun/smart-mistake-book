@@ -7,6 +7,7 @@ import com.tingyun.smartmistakebook.core.model.ModelTaskKind
 import com.tingyun.smartmistakebook.core.model.ModelTaskRequest
 import com.tingyun.smartmistakebook.core.model.CaptureAssessmentInput
 import com.tingyun.smartmistakebook.core.domain.CaptureSourcePage
+import com.tingyun.smartmistakebook.core.model.CaptureFinalConfirmationRequestIdentity
 import com.tingyun.smartmistakebook.core.model.ModelTaskSnapshot
 
 internal enum class CaptureResultAction {
@@ -38,13 +39,28 @@ internal fun prepareCaptureCommitAttempt(
     nowEpochMillis: () -> Long,
 ): CaptureWorkspaceUiState {
     val acceptedWorkspace = workspace.prepareForFinalCommit()
-    if (acceptedWorkspace.finalConfirmationRequest != null) return acceptedWorkspace
-    return acceptedWorkspace.ensureFinalConfirmation(
-        requestIdFactory = requestIdFactory,
-        occurredAtEpochMillis = {
-            maxOf(nowEpochMillis(), workspaceUpdatedAtEpochMillis)
-        },
+    val occurredAtEpochMillis = maxOf(nowEpochMillis(), workspaceUpdatedAtEpochMillis)
+    val existing = acceptedWorkspace.finalConfirmationRequest
+    // 第一次提交失败后，用户继续编辑会推进工作区 updated_at；旧 final request 的时间戳
+    // 比它更早，提交侧 toConfirmedRevision 会恒判冲突，重试永远失败。工作区变新就换新身份。
+    if (
+        existing != null &&
+        existing.occurredAtEpochMillis >= workspaceUpdatedAtEpochMillis
+    ) {
+        return acceptedWorkspace
+    }
+    val identity = CaptureFinalConfirmationRequestIdentity(
+        requestId = requestIdFactory(),
+        occurredAtEpochMillis = occurredAtEpochMillis,
     )
+    return if (existing == null) {
+        acceptedWorkspace.ensureFinalConfirmation(
+            requestIdFactory = { identity.requestId },
+            occurredAtEpochMillis = { identity.occurredAtEpochMillis },
+        )
+    } else {
+        acceptedWorkspace.replaceFinalConfirmation(identity)
+    }
 }
 
 internal fun CaptureEntryOrigin.toAssessmentOrigin(): CaptureAssessmentOrigin = when (this) {

@@ -1,5 +1,6 @@
 package com.tingyun.smartmistakebook.feature.capture
 
+import android.util.Log
 import com.tingyun.smartmistakebook.core.domain.CaptureDraftWorkspaceIdentity
 import com.tingyun.smartmistakebook.core.domain.CaptureDraftWorkspaceSnapshot
 import com.tingyun.smartmistakebook.core.domain.CaptureWritingLayer
@@ -368,6 +369,11 @@ internal class CaptureWorkspaceWriter(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            // 这里曾把任何异常吞成通用"题目暂未保存"，现场无法区分资产/CAS/写门。
+            // 只记录，不改变用户可见结果。runCatching：JVM 单测里的 android.util.Log 是桩。
+            runCatching {
+                Log.e("CaptureWorkspace", "workspace save failed for draft ${state.draftId}", failure)
+            }
             CaptureWorkspaceWriteResult.Failed(failure)
         }
     }

@@ -164,21 +164,11 @@ internal fun priorCycleStudentMessages(tasks: List<ModelTaskSnapshot>): List<Str
     var expectedOrdinal = (latestByOrdinal.lastOrNull()?.request?.input as? TutorRespondInput)
         ?.responseOrdinal
         ?: return emptyList()
-    var retainedChars = 0
     return buildList {
         for (task in latestByOrdinal.asReversed()) {
             val input = task.request.input as TutorRespondInput
             if (input.responseOrdinal != expectedOrdinal) break
-            val message = input.studentMessage
-            if (
-                size >= TutorPlanInput.MAX_PRIOR_CYCLE_STUDENT_MESSAGES ||
-                retainedChars + message.length >
-                TutorPlanInput.MAX_PRIOR_CYCLE_STUDENT_MESSAGE_CHARS
-            ) {
-                break
-            }
-            add(message)
-            retainedChars += message.length
+            add(input.studentMessage)
             expectedOrdinal -= 1
         }
     }.asReversed()

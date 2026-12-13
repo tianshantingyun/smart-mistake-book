@@ -264,7 +264,7 @@ class CaptureWorkspacePolicyTest {
     }
 
     @Test
-    fun `commit retry replays the persisted confirmation without new user evidence`() {
+    fun `commit retry renews the confirmation when the workspace moved after the first attempt`() {
         val state = restoreCaptureWorkspace(resumable(structuredDocument("原题"))).state
         var idCalls = 0
         var timeCalls = 0
@@ -278,14 +278,19 @@ class CaptureWorkspacePolicyTest {
         val retried = prepareCaptureCommitAttempt(
             workspace = first,
             workspaceUpdatedAtEpochMillis = 900,
-            requestIdFactory = { idCalls += 1; "must-not-be-used" },
+            requestIdFactory = { idCalls += 1; "renewed" },
             nowEpochMillis = { timeCalls += 1; 1_000 },
         )
 
-        assertEquals(first.finalConfirmationRequest, retried.finalConfirmationRequest)
+        // 失败后工作区被 autosave 推进到 900；旧时间戳 200 会让提交侧恒判冲突，
+        // 所以重试必须换新身份，而不是复用旧 final request。
+        assertEquals(
+            CaptureFinalConfirmationRequestIdentity("renewed", 1_000),
+            retried.finalConfirmationRequest,
+        )
         assertEquals(first.workingDocument.blockEvidence, retried.workingDocument.blockEvidence)
-        assertEquals(1, idCalls)
-        assertEquals(1, timeCalls)
+        assertEquals(2, idCalls)
+        assertEquals(2, timeCalls)
     }
 
     @Test

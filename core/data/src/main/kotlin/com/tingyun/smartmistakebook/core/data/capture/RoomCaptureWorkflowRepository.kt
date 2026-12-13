@@ -31,6 +31,7 @@ import com.tingyun.smartmistakebook.core.database.TutorSessionRecord
 import com.tingyun.smartmistakebook.core.data.model.OpenAiImageGenerationChannel
 import com.tingyun.smartmistakebook.core.data.model.sha256Hex
 import com.tingyun.smartmistakebook.core.data.splitimport.RoomSplitImportRepository
+import com.tingyun.smartmistakebook.core.domain.CaptureSourceAssetUnreadableException
 import com.tingyun.smartmistakebook.core.domain.CaptureDraftImportRequest
 import com.tingyun.smartmistakebook.core.domain.AppendCaptureDraftPageRequest
 import com.tingyun.smartmistakebook.core.domain.BackupWriteGate
@@ -577,7 +578,7 @@ class RoomCaptureWorkflowRepository internal constructor(
             }
             // A8：手动建题的草稿没有照片，没有可核对的源文件；照片草稿仍在这里先
             // 逐位核对（读前失败即提交失败，fail-closed）。
-            draft.sourceAsset?.let { assetVault.resolve(it) }
+            verifyDraftSourceAsset(draft)
             val expected = request.workspaceIdentity.toDatabaseExpectation()
             val suffix = confirmationStableSuffix(request.workspaceIdentity)
             val outcome = admittedWrite("保存题目") {
@@ -849,7 +850,7 @@ class RoomCaptureWorkflowRepository internal constructor(
         }
         // A8：空源草稿（手动建题）没有照片可核对。讲题会话本身仍要求照片（模型要看图），
         // 数据库确认口会以 `canonical_source_asset` 冲突码拒绝——这里不把空源读成一张假图。
-        draft.sourceAsset?.let { assetVault.resolve(it) }
+        verifyDraftSourceAsset(draft)
         val expected = request.workspaceIdentity.toDatabaseExpectation()
         admittedWrite("保存讲题题目") {
             database.confirmTutorSessionFromWorkspace(
@@ -1259,6 +1260,23 @@ class RoomCaptureWorkflowRepository internal constructor(
                 createdAtEpochMillis = asset.createdAtEpochMillis,
             )
         }
+
+    /**
+     * 提交前对题图做逐字节核对。失败不是并发冲突：同一张坏图重试多少次都一样，
+     * 所以抛专用异常，让 UI 引导用户重新拍/选图，而不是无限点重试。
+     */
+    private fun verifyDraftSourceAsset(draft: ProblemDraftRecord) {
+        draft.sourceAsset?.let { source ->
+            try {
+                assetVault.resolve(source)
+            } catch (failure: Exception) {
+                throw CaptureSourceAssetUnreadableException(
+                    "Capture source asset ${source.sourceAssetId} is unreadable",
+                    failure,
+                )
+            }
+        }
+    }
 
     private companion object {
         const val CAPTURE_IMPORT_VERSION = "capture-import-v1"

@@ -159,8 +159,9 @@ enum class FigureSeriesStyle {
 object StructuredContentLimits {
     const val MAX_BLOCKS = 64
     const val MAX_TITLE_CHARS = 256
-    const val MAX_TEXT_CHARS = 8_000
-    const val MAX_DOCUMENT_TEXT_CHARS = 32_000
+    // 不再按 8k/32k 静默切正文：结构化文档与自由正文共用 1M 防 OOM 阀。
+    const val MAX_TEXT_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
+    const val MAX_DOCUMENT_TEXT_CHARS = MODEL_TEXT_OOM_GUARD_CHARS * 2
     const val MAX_FORMULA_CHARS = 2_000
     const val MAX_ACCESSIBILITY_CHARS = 512
     const val MAX_CHOICES = 12

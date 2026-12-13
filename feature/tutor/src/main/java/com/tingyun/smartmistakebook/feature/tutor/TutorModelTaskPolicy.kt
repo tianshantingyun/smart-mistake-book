@@ -488,18 +488,9 @@ internal fun buildTutorRespondRequest(
         priorDigest = priorDigest,
         requestedMove = requestedMove,
         studentImageAssetRefs = studentImageAssetIds,
-        toolDeclarations = listOf(
-            TutorToolName.KNOWLEDGE_READ,
-            TutorToolName.NOTEBOOK_READ,
-            TutorToolName.MASTERY_READ,
-            TutorToolName.MASTERY_UPDATE,
-            TutorToolName.NOTEBOOK_WRITE,
-            // D-M M7：两枚咨询工具在统一工具面里（与 TUTOR_TOOL_DECLARATIONS 同集合）。
-            TutorToolName.ADVISORY_READ,
-            TutorToolName.ADVISORY_WRITE,
-            // 4B A1：生图工具（REDRAW_PROBLEM / GENERATE_PROCESS）也在同一工具面里。
-            TutorToolName.GENERATE_FIGURE,
-        ),
+        // 讲题后续轮与 Plan/大厅使用同一工具面。旧列表漏了 RUN_JAVASCRIPT、
+        // APP_CONTEXT、SELECT_QUESTION、READ_FIGURE，导致 Respond 轮模型看不到它们。
+        toolDeclarations = com.tingyun.smartmistakebook.core.domain.TUTOR_TOOL_DECLARATIONS.toList(),
         boundQuestionCandidates = boundQuestionCandidates,
         knownRoundQuestion = knownRoundQuestion,
         // 单一代号通道（D5）：与会话内历次派发同源的预披露条目（未赋码）。
@@ -549,7 +540,7 @@ internal fun visibleTutorContextMarkdown(
     if (answerWasExposed && response?.solutionRevealed == true) {
         append("\n\n已显示完整讲解：").append(output.plan.solutionMarkdown)
     }
-}.take(TutorRespondInput.MAX_VISIBLE_CONTEXT_CHARS)
+}
 
 private fun StudyProfileOverview.toTutorKnowledgeEvidence(
     relatedKnowledgeNodeIds: Set<String>,

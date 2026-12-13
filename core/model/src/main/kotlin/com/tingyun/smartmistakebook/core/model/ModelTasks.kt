@@ -81,6 +81,16 @@ object ModelTaskRemoteDispatchPolicy {
 const val MODEL_EXTERNAL_TRANSPORT_REQUEST_LIMIT_BYTES: Long = 36L * 1_024L * 1_024L
 
 /**
+ * Last-resort per-string guard, not a content budget.
+ *
+ * Product code no longer imposes smaller character budgets on tutor replies, history or
+ * teaching references: those caps were silently cutting model output short (and a 16k
+ * token cap cut reasoning chains before the answer started). This guard only prevents one
+ * corrupted/runaway string from exhausting the process; normal replies never approach it.
+ */
+const val MODEL_TEXT_OOM_GUARD_CHARS: Int = 1_000_000
+
+/**
  * Upper bound for a model task's user-facing status message, which the streaming path reuses as
  * the running reply prefix shown while the answer is still arriving. The gateway must truncate
  * its prefix to this budget: real tutor answers pass it quickly, and an unbounded prefix used to
@@ -757,7 +767,12 @@ data class ModelLiveText(
 )
 
 object ModelTaskCodec {
-    const val MAX_ENCODED_CHARS = 512_000
+    /**
+     * 任务快照的防 OOM 编码上限，不是上下文预算。历史上 512k 会在一段较长的
+     * 讲题历史 + 教学材料上先炸掉，即使 Provider 明明还能装下；现在把边界抬到
+     * 8M 字符，正常长会话不会在这里被拦。
+     */
+    const val MAX_ENCODED_CHARS = 8_000_000
 
     private val json = Json {
         classDiscriminator = "type"
@@ -811,10 +826,12 @@ object ModelTaskCodec {
     }
 }
 
+private fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray(StandardCharsets.UTF_8))
+    .joinToString(separator = "") { byte -> "%02x".format(byte) }
+
 object ModelTaskFingerprint {
-    fun of(request: ModelTaskRequest): String = MessageDigest.getInstance("SHA-256")
-        .digest(request.fingerprintPayload().toByteArray(StandardCharsets.UTF_8))
-        .joinToString(separator = "") { byte -> "%02x".format(byte) }
+    fun of(request: ModelTaskRequest): String = sha256Hex(request.fingerprintPayload())
 }
 
 /**
@@ -832,14 +849,10 @@ val ModelTaskRequest.isTutorReplyRegeneration: Boolean
 object ModelTaskLogicalOperationFingerprint {
     fun of(request: ModelTaskRequest): String {
         if (!request.isTutorReplyRegeneration) return of(request.input)
-        return MessageDigest.getInstance("SHA-256")
-            .digest((operationPayload(request.input) + "\n" + request.requestId).toByteArray(StandardCharsets.UTF_8))
-            .joinToString(separator = "") { byte -> "%02x".format(byte) }
+        return sha256Hex(operationPayload(request.input) + "\n" + request.requestId)
     }
 
-    fun of(input: ModelTaskInput): String = MessageDigest.getInstance("SHA-256")
-        .digest(operationPayload(input).toByteArray(StandardCharsets.UTF_8))
-        .joinToString(separator = "") { byte -> "%02x".format(byte) }
+    fun of(input: ModelTaskInput): String = sha256Hex(operationPayload(input))
 
     private fun operationPayload(input: ModelTaskInput): String =
         buildString {
@@ -871,14 +884,8 @@ object ModelTaskLogicalOperationFingerprint {
         }
 }
 
+/** 两条指纹路径（逻辑操作 / 请求）共用同一份编码器配置，避免配置各自演化。 */
 private val logicalOperationJson = Json {
-    classDiscriminator = "type"
-    encodeDefaults = true
-    explicitNulls = true
-    ignoreUnknownKeys = false
-}
-
-private val legacyFingerprintJson = Json {
     classDiscriminator = "type"
     encodeDefaults = true
     explicitNulls = true
@@ -895,7 +902,7 @@ private data class LegacyModelTaskRequest(
 
 private fun ModelTaskRequest.fingerprintPayload(): String =
     if (schemaVersion == ModelTaskRequest.MIN_SUPPORTED_SCHEMA_VERSION) {
-        legacyFingerprintJson.encodeToString(
+        logicalOperationJson.encodeToString(
             LegacyModelTaskRequest.serializer(),
             LegacyModelTaskRequest(schemaVersion, requestId, input, occurredAtEpochMillis),
         )
@@ -985,14 +992,7 @@ private fun ModelTaskRequest.fingerprintPayload(): String =
                 }
                 .let {
                     if (schemaVersion < ModelTaskRequest.TUTOR_KNOWLEDGE_CODE_CHANNEL_SCHEMA_VERSION) {
-                        it.withoutEmptyKnowledgeCodes(input)
-                    } else {
-                        it
-                    }
-                }
-                .let {
-                    if (schemaVersion < ModelTaskRequest.TUTOR_KNOWLEDGE_CODE_CHANNEL_SCHEMA_VERSION) {
-                        it.withoutEmptyPlanToolCarrier(input)
+                        it.withoutEmptyKnowledgeCodes(input).withoutEmptyPlanToolCarrier(input)
                     } else {
                         it
                     }
@@ -1327,7 +1327,7 @@ private fun String.withLegacyEgressProhibitedData(manifest: ModelEgressManifest?
     check(arrayEnd > anchorStart) { "Egress manifest disclosure set is malformed" }
     val derived = ModelEgressManifest.dataClassUniverseForSchema(manifest.schemaVersion) -
         manifest.disclosedData
-    val rendered = legacyFingerprintJson.encodeToString(
+    val rendered = logicalOperationJson.encodeToString(
         SetSerializer(ModelEgressDataClass.serializer()),
         derived,
     )

@@ -213,10 +213,10 @@ fun tutorFigureCaptions(toolTraceJson: String?): Map<String, String> =
         }.toMap()
 
 /**
- * 一行痕迹的**存储上限**（字节意义上的字符数）。正常一轮最多 5 轮 × 3 次调用，条数有天然上界；
- * 这个上限是"病态情况也不把消息行撑爆"的硬门，超出的尾部条目按序丢弃并标注。
+ * 一行痕迹的**存储上限**。正常一轮最多 5 轮 × 3 次调用，条数有天然上界；
+ * 这里只留防 OOM 的字符串上限，正常的工具事实不再被丢弃。
  */
-const val TUTOR_TOOL_TRACE_MAX_CHARS = 8_192
+const val TUTOR_TOOL_TRACE_MAX_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
 
 /** 痕迹的 JSON 编解码器：与账本/指纹无关的一份独立载荷，键名短且稳定。 */
 private val tutorToolTraceJson = Json { encodeDefaults = false }

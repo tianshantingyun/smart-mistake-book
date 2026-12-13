@@ -166,4 +166,14 @@ internal class IncompleteModelOutputException(
  *（[OpenAiSse.reconstructedChatCompletion]）——所以集合只有这一个来源：各写一份必然漂移，
  * 表现就是"同一条截断，流式可重试、非流式不可重试"。
  */
-internal val TRUNCATING_FINISH_REASONS = setOf("length", "content_filter")
+internal val TRUNCATING_FINISH_REASONS = setOf(
+    // OpenAI / DeepSeek / 兼容网关
+    "length",
+    "content_filter",
+    // Anthropic 风格与 LiteLLM/one-api 等兼容网关的常见拼写
+    "max_tokens",
+    "MAX_TOKENS",
+    "max_output_tokens",
+    "model_context_window_exceeded",
+    "incomplete",
+)

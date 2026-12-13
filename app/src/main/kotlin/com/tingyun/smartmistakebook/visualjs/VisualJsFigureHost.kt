@@ -66,7 +66,8 @@ internal class VisualJsFigureHost(context: Context) : VisualFrameInputs {
             (fontScale * 1_000).roundToInt(), theme)
     }
 
-    override fun available(): Boolean = ready && layout != null
+    override fun available(): Boolean =
+        ready && layout != null && engine.isAvailable()
 
     override fun forGeneration(request: FigureGenerationRequest, proposal: FigureGenerationProposal): VisualFrameSnapshot? {
         if (!ready) return null

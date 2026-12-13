@@ -1,5 +1,6 @@
 package com.tingyun.smartmistakebook.feature.capture
 
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.tingyun.smartmistakebook.core.domain.CaptureDraftWorkspaceIdentity
 import com.tingyun.smartmistakebook.core.domain.CaptureEntryOrigin
 import com.tingyun.smartmistakebook.core.domain.CaptureFailureCode
 import com.tingyun.smartmistakebook.core.domain.CaptureInputSource
+import com.tingyun.smartmistakebook.core.domain.CaptureSourceAssetUnreadableException
 import com.tingyun.smartmistakebook.core.domain.CaptureWorkflowAction
 import com.tingyun.smartmistakebook.core.domain.CaptureWorkflowPhase
 import com.tingyun.smartmistakebook.core.domain.CaptureWorkflowRepository
@@ -249,9 +251,16 @@ class CaptureViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                // 提交失败的原因过去只进通用文案，logcat 里没有异常类。保留现场用于定位
+                // 资产核对 / 工作区 CAS / 唯一约束三类完全不同的失败。runCatching：
+                // JVM 单测里的 android.util.Log 是桩，不能让它把状态机留在 COMMITTING。
+                runCatching {
+                    Log.e("CaptureCommit", "confirm failed for draft $draftId", failure)
+                }
                 // KD-54：「备份让路」不是保存失败——写根本没有开始，题面/照片都还在本机。
                 // 用同一档可重试错误，但把原因说清楚，用户不必猜为什么重试也要等。
                 val deferredByBackup = failure is BackupWriteDeferredException
+                val sourceUnreadable = failure is CaptureSourceAssetUnreadableException
                 workflowState.value = CaptureWorkflowStateMachine.reduce(
                     workflowState.value,
                     CaptureWorkflowAction.Failed(
@@ -264,15 +273,17 @@ class CaptureViewModel(
                 )
                 userError.value = appFailure(
                     code = AppFailureCode.DATABASE_WRITE_FAILED,
-                    title = if (deferredByBackup) {
-                        "备份正在进行，这次保存没有开始"
-                    } else {
-                        "这次保存没有完成"
+                    title = when {
+                        deferredByBackup -> "备份正在进行，这次保存没有开始"
+                        sourceUnreadable -> "题图文件已损坏"
+                        else -> "这次保存没有完成"
                     },
-                    message = if (deferredByBackup) {
-                        "题目和照片都还在本机；等备份完成后重试即可，不会重复建题。"
-                    } else {
-                        when (origin) {
+                    message = when {
+                        deferredByBackup ->
+                            "题目和照片都还在本机；等备份完成后重试即可，不会重复建题。"
+                        sourceUnreadable ->
+                            "这张题图的文件已经无法读取，重试也不会恢复。题目文字还在本机，请重新拍/选这张图后再保存。"
+                        else -> when (origin) {
                             CaptureEntryOrigin.LIBRARY ->
                                 "题目可能还没有保存完成。请直接重试，系统不会重复建题。"
                             CaptureEntryOrigin.TUTOR ->

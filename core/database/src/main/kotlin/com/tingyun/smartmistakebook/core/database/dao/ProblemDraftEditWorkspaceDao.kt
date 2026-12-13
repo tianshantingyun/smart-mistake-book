@@ -44,6 +44,14 @@ internal abstract class ProblemDraftEditWorkspaceDao {
 
     @Query(
         """
+        SELECT source_asset_id FROM problem_draft_source_asset
+        WHERE draft_id = :draftId
+        """,
+    )
+    protected abstract suspend fun findDraftSourceAssetIds(draftId: String): List<String>
+
+    @Query(
+        """
         UPDATE problem_draft_edit_snapshot
         SET workspace_version = :nextWorkspaceVersion,
             snapshot_schema_version = :snapshotSchemaVersion,
@@ -127,10 +135,9 @@ internal abstract class ProblemDraftEditWorkspaceDao {
             )
         validateIncomingBinding(
             command = command,
-            draft = draft,
             basisRevision = basisRevision,
             baseCandidateFingerprint = incomingWorkspace.baseCandidateFingerprint,
-            // A8：用户转写块没有源图，不参与"块证据必须指向草稿页 0"的绑定；
+            // A8：用户转写块没有源图，不参与"块证据必须指向本草稿源资产"的绑定；
             // **只按 provenance 放行**，其它来源的空白 id 仍会在这里被拒。
             sourceAssetIds = incomingWorkspace.workingDocument.blockEvidence
                 .filterNot { evidence ->
@@ -138,6 +145,9 @@ internal abstract class ProblemDraftEditWorkspaceDao {
                         evidence.sourceAssetId.isBlank()
                 }
                 .map { it.sourceAssetId },
+            // 多页草稿的证据可以指向任一页；此处只要求属于本草稿的源资产集合，
+            // 不再只认第 0 页（旧规则让补拍页的保存必然冲突）。
+            allowedSourceAssetIds = findDraftSourceAssetIds(command.draftId).toSet(),
         )
 
         val existing = find(command.draftId)
@@ -296,6 +306,7 @@ internal abstract class ProblemDraftEditWorkspaceDao {
                 failure,
             )
         }
+        val allowedSourceAssetIds = findDraftSourceAssetIds(entity.draftId).toSet()
         if (
             entity.workspaceVersion <= 0 ||
             entity.createdAtEpochMillis < revision.createdAtEpochMillis ||
@@ -306,7 +317,7 @@ internal abstract class ProblemDraftEditWorkspaceDao {
                 // **只按 provenance 放行**，其它来源的块仍必须指向这份草稿的源资产。
                 val isUserTranscription = evidence.provenance ==
                     QuestionBlockProvenance.USER_TRANSCRIPTION && evidence.sourceAssetId.isBlank()
-                !isUserTranscription && evidence.sourceAssetId != draft.sourceAssetId
+                !isUserTranscription && evidence.sourceAssetId !in allowedSourceAssetIds
             }
         ) {
             throw integrity(entity.draftId, "metadata or candidate binding is invalid")
@@ -315,15 +326,15 @@ internal abstract class ProblemDraftEditWorkspaceDao {
 
     private fun validateIncomingBinding(
         command: SaveProblemDraftEditWorkspaceCommand,
-        draft: ProblemDraftEntity,
         basisRevision: ProblemDraftRevisionEntity,
         baseCandidateFingerprint: String,
         sourceAssetIds: List<String>,
+        allowedSourceAssetIds: Set<String>,
     ) {
         if (
             command.updatedAtEpochMillis < basisRevision.createdAtEpochMillis ||
             baseCandidateFingerprint != basisRevision.documentFingerprint ||
-            sourceAssetIds.any { it != draft.sourceAssetId }
+            sourceAssetIds.any { it !in allowedSourceAssetIds }
         ) {
             throw ProblemDraftEditWorkspaceConflictException(
                 "Problem-draft workspace ${command.draftId} is bound to another candidate",

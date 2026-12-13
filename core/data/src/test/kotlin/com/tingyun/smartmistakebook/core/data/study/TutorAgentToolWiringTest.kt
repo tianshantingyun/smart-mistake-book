@@ -126,7 +126,7 @@ class TutorAgentToolWiringTest {
     }
 
     @Test
-    fun aLargeSelectedQuestionDocumentIsOmittedInsteadOfFailingTheWholeToolCall() = runBlocking {
+    fun aLargeSelectedQuestionDocumentIsReturnedInFull() = runBlocking {
         val longStem = "长题干".repeat(3_000)
         val port = object : FakeStudyDatabasePort() {
             override suspend fun readMistakeDetail(errorBookEntryId: String): MistakeDetailRecord? =
@@ -169,14 +169,16 @@ class TutorAgentToolWiringTest {
 
         assertTrue(execution.outcome.summaryMarkdown, execution.outcome.ok)
         val data = requireNotNull(execution.outcome.dataJson)
-        assertTrue(data, data.length <= 6_000)
-        assertTrue(data, data.contains("\"documentOmitted\":true"))
+        // 旧 5k 预算会省略 document；现在完整题面必须进入工具结果。
+        assertTrue(data, data.length > 6_000)
+        assertFalse(data, data.contains("\"documentOmitted\":true"))
+        assertTrue(data, data.contains("长题干长题干长题干"))
         assertTrue(data, data.contains("entry-big"))
         assertEquals("entry-big", execution.selectedQuestion?.entryId)
     }
 
     @Test
-    fun appContextStaysWithinTheToolDataBudgetForLargeContexts() = runBlocking {
+    fun appContextReturnsLargeContextsInFull() = runBlocking {
         val bigQuestion = TutorAgentQuestion(
             entryId = "entry-big",
             problemId = "problem-big",
@@ -210,9 +212,10 @@ class TutorAgentToolWiringTest {
 
         assertTrue(execution.outcome.summaryMarkdown, execution.outcome.ok)
         val data = requireNotNull(execution.outcome.dataJson)
-        assertTrue("data length=${data.length}", data.length <= 6_000)
-        assertTrue(data, data.contains("\"documentOmitted\":true"))
-        assertFalse(data, data.contains("长题干长题干长题干长题干长题干"))
+        // 旧 5k 预算会省略 document；现在大上下文原样返回。
+        assertTrue("data length=${data.length}", data.length > 6_000)
+        assertFalse(data, data.contains("\"documentOmitted\":true"))
+        assertTrue(data, data.contains("长题干长题干长题干长题干长题干"))
     }
 
     @Test

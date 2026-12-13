@@ -9,6 +9,7 @@ import com.tingyun.smartmistakebook.core.domain.CaptureFailureCode
 import com.tingyun.smartmistakebook.core.domain.CaptureInputSource
 import com.tingyun.smartmistakebook.core.domain.CaptureRecognitionSummary
 import com.tingyun.smartmistakebook.core.domain.CaptureSourcePage
+import com.tingyun.smartmistakebook.core.domain.CaptureSourceAssetUnreadableException
 import com.tingyun.smartmistakebook.core.domain.CaptureWorkflowPhase
 import com.tingyun.smartmistakebook.core.domain.CaptureWorkflowRepository
 import com.tingyun.smartmistakebook.core.domain.CapturedProblemCommitSummary
@@ -417,6 +418,43 @@ class CaptureViewModelTest {
             assertTrue(failure.message.contains("等备份完成后重试"))
             assertTrue(failure.message.contains("不会重复建题"))
             assertTrue(failure.retryable)
+            assertTrue(failure.dataPreserved)
+        }
+
+    @Test
+    fun `an unreadable source asset asks the student to re-import instead of retrying forever`() =
+        runTest(dispatcher.scheduler) {
+            val repository = FakeCaptureRepository(
+                commitResults = ArrayDeque(
+                    listOf(
+                        Result.failure(
+                            CaptureSourceAssetUnreadableException("题图文件缺失"),
+                        ),
+                    ),
+                ),
+            )
+            val viewModel = CaptureViewModel(
+                savedStateHandle = SavedStateHandle(),
+                repository = repository,
+                modelTasks = FakeModelTasks(),
+                ioDispatcher = dispatcher,
+            )
+            viewModel.acceptSource(
+                uri = "file:///unreadable.png",
+                source = CaptureInputSource.CAMERA,
+                origin = CaptureEntryOrigin.LIBRARY,
+                purpose = CaptureAcquisitionPurpose.NEW_CAPTURE,
+                requestId = "import-unreadable",
+                occurredAtEpochMillis = 70,
+            )
+            advanceUntilIdle()
+
+            viewModel.confirm(workspaceIdentity(), CaptureEntryOrigin.LIBRARY)
+            advanceUntilIdle()
+
+            val failure = requireNotNull(viewModel.uiState.value.userError)
+            assertEquals("题图文件已损坏", failure.title)
+            assertTrue(failure.message.contains("重新拍"))
             assertTrue(failure.dataPreserved)
         }
 

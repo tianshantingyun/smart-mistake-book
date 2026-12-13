@@ -727,7 +727,7 @@ internal class TutorConversationViewModel(
     }
 
     fun onDraftChange(value: String) {
-        val next = value.take(TutorLobbyInput.MAX_STUDENT_MESSAGE_CHARS)
+        val next = value
         updateState { state -> state.copy(draft = next) }
         val conversationId = _uiState.value.conversationId
         if (conversationId.isBlank()) return

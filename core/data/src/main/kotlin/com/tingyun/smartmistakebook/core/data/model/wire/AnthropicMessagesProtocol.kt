@@ -64,8 +64,9 @@ internal object AnthropicMessagesProtocol : ModelWireProtocol {
         enableNativeTools: Boolean,
     ): String = buildJsonObject {
         put("model", modelId)
-        // Anthropic 必填；取一个对各代 Claude 都安全的输出上限。
-        put("max_tokens", ANTHROPIC_MAX_TOKENS)
+        // Anthropic 协议必填 max_tokens。这不是产品输出预算：按模型代际取该代安全上限，
+        // 避免旧代码把各代 Claude 一律卡在 16k（新一代模型会被无谓截断）。
+        put("max_tokens", anthropicMaxOutputTokens(modelId))
         put("temperature", ANTHROPIC_TEMPERATURE)
         put("system", OpenAiModelProtocol.SYSTEM_PROMPT)
         if (stream) put("stream", true)
@@ -264,8 +265,21 @@ internal object AnthropicMessagesProtocol : ModelWireProtocol {
     }.toString()
 
     private const val ANTHROPIC_VERSION = "2023-06-01"
-    private const val ANTHROPIC_MAX_TOKENS = 16384
     private const val ANTHROPIC_TEMPERATURE = 0.1
+
+    /**
+     * Anthropic 的 `max_tokens` 是请求必填项。按模型代际取已知安全上限：
+     * Claude 2/3 代 8k，4 代及以后 32k。客户端仍然不设“产品预算”；这里只是协议字段。
+     */
+    private fun anthropicMaxOutputTokens(modelId: String): Int =
+        if (
+            modelId.contains("claude-2", ignoreCase = true) ||
+            modelId.contains("claude-3", ignoreCase = true)
+        ) {
+            8_192
+        } else {
+            32_000
+        }
 
     /**
      * 上游声明"这次生成被截断"的 `stop_reason`（官方 SDK `StopReason` 里表示达到 `max_tokens`

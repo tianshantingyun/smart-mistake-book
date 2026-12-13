@@ -312,9 +312,6 @@ data class TutorPlanInput(
         require(cycleOrdinal > 1 || priorCycleStudentMessages.isEmpty()) {
             "The first tutor cycle cannot contain messages from an earlier cycle"
         }
-        require(priorCycleStudentMessages.size <= MAX_PRIOR_CYCLE_STUDENT_MESSAGES) {
-            "Tutor planning disclosed too many earlier student messages"
-        }
         priorCycleStudentMessages.forEach { message ->
             message.requireSafeModelText(
                 "Earlier tutor-cycle student message",
@@ -322,10 +319,6 @@ data class TutorPlanInput(
                 true,
             )
         }
-        require(
-            priorCycleStudentMessages.sumOf { message -> message.length } <=
-                MAX_PRIOR_CYCLE_STUDENT_MESSAGE_CHARS,
-        ) { "Earlier tutor-cycle student messages exceed their total text budget" }
         require(priorTurns.size == turnOrdinal - 1) {
             "Tutor history must contain every preceding turn exactly once"
         }
@@ -379,11 +372,11 @@ data class TutorPlanInput(
          * 单节点材料字符合计最大 18885（"光合作用与细胞呼吸过程"节点 97 条），仍在预算内。
          * 典型情形一题绑定 5 个中位节点约 3800 字符，余量充足。
          */
-        const val MAX_TEACHING_REFERENCE_MARKDOWN_CHARS = 20_000
+        // 客户端不再按字符数裁剪教学材料/历史/回复：这些预算曾静默切掉模型输出。
+        // 这里只留防 OOM 的字符串上限，正常内容不会触发。
+        const val MAX_TEACHING_REFERENCE_MARKDOWN_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
         const val MAX_SUBJECT_CHARS = 32
         const val MAX_TURNS = 4
-        const val MAX_PRIOR_CYCLE_STUDENT_MESSAGES = 8
-        const val MAX_PRIOR_CYCLE_STUDENT_MESSAGE_CHARS = 6_000
     }
 }
 
@@ -549,14 +542,6 @@ data class TutorRespondInput(
             "Tutor visible context",
             MAX_VISIBLE_CONTEXT_CHARS,
         )
-        require(priorMessages.size <= MAX_PRIOR_MESSAGES) {
-            "Tutor response contains too many prior chat messages"
-        }
-        require(
-            priorMessages.sumOf { message ->
-                message.studentMessage.length + message.assistantMarkdown.length
-            } <= MAX_PRIOR_MESSAGE_CHARS,
-        ) { "Tutor response prior chat exceeds its total text budget" }
         priorDigest?.requireSafeModelText(
             "Tutor response prior digest",
             MAX_PRIOR_DIGEST_CHARS,
@@ -605,19 +590,18 @@ data class TutorRespondInput(
     }
 
     companion object {
-        const val MAX_STUDENT_MESSAGE_CHARS = 1_200
-        const val MAX_VISIBLE_CONTEXT_CHARS = 12_000
-        const val MAX_PRIOR_MESSAGES = 8
-        const val MAX_PRIOR_MESSAGE_CHARS = 24_000
+        // 不再限制学生消息/可见上下文的字符数：只留防 OOM 的字符串上限。
+        const val MAX_STUDENT_MESSAGE_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
+        const val MAX_VISIBLE_CONTEXT_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
 
         /** 候选菜单上限：与 `ProblemOrganizationInput.MAX_RELATION_CANDIDATES` 同一口径。 */
         const val MAX_BOUND_QUESTION_CANDIDATES = 8
 
         /**
-         * 早期对话摘要的长度上限。摘要是"要点提示"，不该反过来挤占原样保留的轮次，
-         * 所以它远小于原样窗口；生成端（`TutorChatDigest`）另有一条更紧的上限。
+         * 摘要字段的字符串上限。历史不再因预算被裁剪，摘要在正常情况下为空；
+         * 保留 OOM 阀只为兼容旧快照/旧输入。
          */
-        const val MAX_PRIOR_DIGEST_CHARS = 2_000
+        const val MAX_PRIOR_DIGEST_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
     }
 }
 
@@ -886,16 +870,17 @@ data class TutorTurnPlan(
     }
 
     companion object {
-        const val MAX_OPENING_CHARS = 2_000
+        // 模型正文不再有产品级字符预算；只留防 OOM 的字符串上限。
+        const val MAX_OPENING_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
         const val MAX_STEM_CHARS = 2_000
         const val MAX_CHOICE_CHARS = 800
         const val MAX_FEEDBACK_CHARS = 2_000
-        const val MAX_SOLUTION_CHARS = 12_000
+        const val MAX_SOLUTION_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
         const val MAX_REASON_CHARS = 1_000
         const val MAX_INFERRED_LABELS = 8
         const val MAX_INTERACTION_CHOICES = 5
         const val MAX_SUGGESTED_MOVES = 3
-        const val MAX_THINKING_CHARS = 4_000
+        const val MAX_THINKING_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
     }
 }
 
@@ -1021,7 +1006,7 @@ data class TutorRespondOutput(
     }
 
     companion object {
-        const val MAX_MESSAGE_MARKDOWN_CHARS = 12_000
+        const val MAX_MESSAGE_MARKDOWN_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
     }
 }
 
@@ -1163,7 +1148,7 @@ data class TutorDebriefInput(
     companion object {
         const val MAX_DEBRIEF_SUBJECT_CHARS = 32
         const val MAX_DEBRIEF_STEM_CHARS = 4_000
-        const val MAX_DEBRIEF_TRANSCRIPT_CHARS = 12_000
+        const val MAX_DEBRIEF_TRANSCRIPT_CHARS = MODEL_TEXT_OOM_GUARD_CHARS
         const val MAX_DEBRIEF_LABELS = 8
         const val MAX_DEBRIEF_LABEL_CHARS = 64
     }

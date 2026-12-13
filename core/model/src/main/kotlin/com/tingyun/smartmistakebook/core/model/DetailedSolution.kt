@@ -61,7 +61,7 @@ data class DetailedSolutionDocument(
     init {
         require(teachingFigureOmission == null || imageModelUnavailableAtPreparation)
         require(protocolVersion == DETAILED_SOLUTION_PROTOCOL_VERSION)
-        requireEditText(finalAnswerMarkdown, 8_000)
+        requireEditText(finalAnswerMarkdown, MODEL_TEXT_OOM_GUARD_CHARS)
         require(finalAnswerMarkdown.isNotBlank() && steps.blocks.size in 1..96)
         steps.title?.let { requireEditText(it, 160) }
         require(steps.blocks.map { it.id }.distinct().size == steps.blocks.size)
@@ -69,13 +69,15 @@ data class DetailedSolutionDocument(
         require(figures.size <= 8 && figures.map { it.blockId }.distinct().size == figures.size)
         require(figures.all { it.role == VisualRole.TUTOR_EXPLANATION && it.blockId in requiredFigureBlockIds })
         require(steps.blocks.sumOf { block -> when (block) {
-            is ContentBlock.Paragraph -> block.markdown.also { requireEditText(it, 12_000) }.length
+            is ContentBlock.Paragraph -> block.markdown.also {
+                requireEditText(it, MODEL_TEXT_OOM_GUARD_CHARS)
+            }.length
             is ContentBlock.Formula -> {
                 requireEditText(block.latex, 8_000); requireEditText(block.alternativeText, 2_000)
                 block.latex.length + block.alternativeText.length
             }
             else -> error("Detailed answers contain only explanation text, formulas and host-bound figure slots")
-        } } <= 80_000)
+        } } <= MODEL_TEXT_OOM_GUARD_CHARS)
     }
 }
 

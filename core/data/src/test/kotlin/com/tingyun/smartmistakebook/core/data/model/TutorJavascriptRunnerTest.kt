@@ -123,7 +123,7 @@ class TutorJavascriptRunnerTest {
     }
 
     @Test
-    fun stateAndOutputBudgetsRejectWithoutCommittingNewState() = runBlocking {
+    fun stateBudgetRejectsAndLongOutputIsNoLongerCutAtSixThousand() = runBlocking {
         val original = """{"count":0}"""
         val oversizedState = Json.parseToJsonElement("\"" + "字".repeat(6_000) + "\"").toString()
         val beforeEngine = ScriptedEngine(emptyList())
@@ -134,11 +134,12 @@ class TutorJavascriptRunnerTest {
             "return 1;", original, noTool, noAction)
         assertEquals("JAVASCRIPT_STATE_OVER_BUDGET", after.outcome.errorKind)
         assertEquals(original, after.stateJson)
+        // 6k 输出不再被拒：旧 6000 字符上限会把正常的长结果截成失败。
         val largeOutput = "\"" + "x".repeat(6_001) + "\""
         val output = runTutorJavascript(ScriptedEngine(listOf(completed(value = largeOutput))),
             "return 1;", original, noTool, noAction)
-        assertEquals("JAVASCRIPT_OUTPUT_OVER_BUDGET", output.outcome.errorKind)
-        assertEquals(original, output.stateJson)
+        assertTrue(output.outcome.ok)
+        assertEquals(largeOutput, output.outcome.dataJson)
     }
 
     @Test

@@ -87,7 +87,7 @@ internal fun buildTutorLobbyRequest(
         conversationId = conversationId,
         messageOrdinal = messageOrdinal,
         studentMessage = studentMessage,
-        priorMessages = priorMessages.takeLast(TutorLobbyInput.MAX_PRIOR_MESSAGES),
+        priorMessages = priorMessages,
         priorDigest = priorDigest,
         sourceImageAssetRefs = imageRefs,
         contextImageAssetRefs = contextImageRefs,

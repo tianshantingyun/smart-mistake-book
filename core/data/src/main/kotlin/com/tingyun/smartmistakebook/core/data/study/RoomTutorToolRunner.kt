@@ -228,9 +228,9 @@ internal data class TutorToolExecution(
     /** SELECT_QUESTION 选中的真实题目；仓库把它折进下一轮的 agent context。 */
     val selectedQuestion: TutorAgentQuestion? = null,
     /** READ_FIGURE 实际读到的图片 grant；下一轮随 agentContext.feedbackImages 出网。 */
-    val feedbackImage: com.tingyun.smartmistakebook.core.model.ModelEgressAssetGrant? = null,
+    val feedbackImage: ModelEgressAssetGrant? = null,
     /** RUN_JAVASCRIPT 内部嵌套读取到的图片 grant（可能多张）；同样进下一轮上下文。 */
-    val feedbackImages: List<com.tingyun.smartmistakebook.core.model.ModelEgressAssetGrant> = emptyList(),
+    val feedbackImages: List<ModelEgressAssetGrant> = emptyList(),
     /** RUN_JAVASCRIPT 内部嵌套 GENERATE_FIGURE 产出的图 id（可能多张）。 */
     val figureIds: List<String> = emptyList(),
     /** RUN_JAVASCRIPT 完成后应持久化的状态；null = 本次没有更新状态。 */
@@ -747,7 +747,7 @@ internal class RoomTutorToolRunner(
         // 带回顶层 TutorToolExecution，否则下一轮模型会“忘了”脚本里刚查到的东西。
         val nestedEntryIds = linkedSetOf<String>()
         val nestedFigureIds = linkedSetOf<String>()
-        val nestedFeedback = linkedMapOf<String, com.tingyun.smartmistakebook.core.model.ModelEgressAssetGrant>()
+        val nestedFeedback = linkedMapOf<String, ModelEgressAssetGrant>()
         val nestedSubjects = linkedSetOf<String>()
         var nestedSelectedSubject: String? = null
         fun selectInRunning(question: TutorAgentQuestion) {
@@ -874,10 +874,8 @@ internal class RoomTutorToolRunner(
     /**
      * SELECT_QUESTION / APP_CONTEXT 返回给模型（以及 JS 宿主）的题目对象。
      *
-     * `TutorToolOutcome.dataJson` 有 6,000 字符硬上限；完整 QuestionDocument 很容易超过它，
-     * 旧实现直接构造就会抛 `IllegalArgumentException`，`runTraced` 再折成一句“查询没有完成”。
-     * 完整题面已经在下一轮提示词的 selectedQuestion 里，所以超限时这里只省略 `document`、
-     * 保留 id/标题/图 id 并显式标记 `documentOmitted`——可见的降级，不是静默失败。
+     * `TutorToolOutcome.dataJson` 不再有 6,000 字符硬上限；完整 QuestionDocument 会原样
+     * 进入下一轮。这里只保留防 OOM 的字符串上限，正常题面不会触发。
      */
     private fun agentQuestionJson(question: TutorAgentQuestion): JsonObject {
         val full = buildJsonObject {
@@ -1094,7 +1092,8 @@ internal class RoomTutorToolRunner(
 
     private companion object {
         /** `TutorToolOutcome.dataJson` 硬上限 6,000 之前的安全线（题面对象）。 */
-        const val MAX_QUESTION_TOOL_DATA_CHARS = 5_000
+        const val MAX_QUESTION_TOOL_DATA_CHARS =
+            com.tingyun.smartmistakebook.core.model.MODEL_TEXT_OOM_GUARD_CHARS
 
         /**
          * 渲染/取材料的最终展示条数（工具结果形态的一部分，**不是**查询深度）。
@@ -1243,19 +1242,15 @@ internal class RoomTutorToolRunner(
         return TutorToolExecution(
             // B5：这里说的是"这一笔是不是刚写进去的"（false = 这一笔本来就已经存过），
             // 与"有没有复用既有题行"（result.reusedExistingProblem）是两回事。
-            outcome = if (result.commit.created) {
-                TutorToolOutcome(
-                    tool = TutorToolName.NOTEBOOK_WRITE,
-                    ok = true,
-                    summaryMarkdown = "已保存到错题本。",
-                )
-            } else {
-                TutorToolOutcome(
-                    tool = TutorToolName.NOTEBOOK_WRITE,
-                    ok = true,
-                    summaryMarkdown = "这道题已在错题本里。",
-                )
-            },
+            outcome = TutorToolOutcome(
+                tool = TutorToolName.NOTEBOOK_WRITE,
+                ok = true,
+                summaryMarkdown = if (result.commit.created) {
+                    "已保存到错题本。"
+                } else {
+                    "这道题已在错题本里。"
+                },
+            ),
         )
     }
 
@@ -1564,8 +1559,8 @@ internal class RoomTutorToolRunner(
                 TutorToolOutcome(
                     tool = TutorToolName.MASTERY_UPDATE,
                     ok = false,
-                    summaryMarkdown = "该代号不在本会话已披露的知识点中，未执行。",
-                    errorKind = "invalid_knowledge_code",
+                    summaryMarkdown = INVALID_KNOWLEDGE_CODE_SUMMARY,
+                    errorKind = INVALID_KNOWLEDGE_CODE,
                 ),
             )
         }
@@ -1738,13 +1733,13 @@ internal class RoomTutorToolRunner(
                 "本轮没有可验证的已授权源图，未执行图片编辑；可选择 GENERATE 生成新图。")
         }
         val problemContext = selected?.document?.let {
-            kotlinx.serialization.json.Json.encodeToString(com.tingyun.smartmistakebook.core.model.QuestionDocument.serializer(), it)
+            Json.encodeToString(QuestionDocument.serializer(), it)
         } ?: draft?.currentRevision?.let { revision ->
-            revision.title + "\n" + kotlinx.serialization.json.Json.encodeToString(
-                com.tingyun.smartmistakebook.core.model.QuestionDocument.serializer(), revision.questionDocument.document)
+            revision.title + "\n" + Json.encodeToString(
+                QuestionDocument.serializer(), revision.questionDocument.document)
         } ?: context.currentQuestionDocument?.let { document ->
-            (document.title ?: "当前题") + "\n" + kotlinx.serialization.json.Json.encodeToString(
-                com.tingyun.smartmistakebook.core.model.QuestionDocument.serializer(), document)
+            (document.title ?: "当前题") + "\n" + Json.encodeToString(
+                QuestionDocument.serializer(), document)
         }
         val result = try {
             generator.generate(
@@ -1972,7 +1967,7 @@ internal class RoomTutorToolRunner(
                         TutorToolOutcome(
                             tool = call.tool,
                             ok = false,
-                            summaryMarkdown = "该代号不在本会话已披露的知识点中，未执行。",
+                            summaryMarkdown = INVALID_KNOWLEDGE_CODE_SUMMARY,
                             errorKind = INVALID_KNOWLEDGE_CODE,
                         ),
                     )
@@ -2129,7 +2124,7 @@ internal class RoomTutorToolRunner(
                         TutorToolOutcome(
                             tool = call.tool,
                             ok = false,
-                            summaryMarkdown = "该代号不在本会话已披露的知识点中，未执行。",
+                            summaryMarkdown = INVALID_KNOWLEDGE_CODE_SUMMARY,
                             errorKind = INVALID_KNOWLEDGE_CODE,
                         ),
                     )
@@ -2310,6 +2305,9 @@ private const val ADVISORY_EMPTY_REASON_NO_QUESTION = "这次对话没有正在�
 
 /** 代号不在本会话已披露集合：协议层结构性拒（与轮次门/MASTERY_UPDATE 同一结果码）。 */
 private const val INVALID_KNOWLEDGE_CODE = "invalid_knowledge_code"
+
+/** [INVALID_KNOWLEDGE_CODE] 的统一回执文案。 */
+private const val INVALID_KNOWLEDGE_CODE_SUMMARY = "该代号不在本会话已披露的知识点中，未执行。"
 
 /** DIFFICULTY_TIER 的 payload 不是 EASY/MEDIUM/HARD：写侧参数校验拒（不落行）。 */
 private const val INVALID_ADVISORY_PAYLOAD = "invalid_advisory_payload"

@@ -7,7 +7,6 @@ import com.tingyun.smartmistakebook.core.domain.TutorMessage
 import com.tingyun.smartmistakebook.core.domain.TutorMessageRole
 import com.tingyun.smartmistakebook.core.domain.TutorMessageStatus
 import com.tingyun.smartmistakebook.core.domain.toTutorChatExchanges
-import com.tingyun.smartmistakebook.core.model.TutorRespondInput
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -141,22 +140,18 @@ class TutorLobbyContextImagesTest {
     }
 
     @Test
-    fun theExchangeListUsedForSummarizingIsNotTrimmed() {
-        // 装配器要拿到未裁剪的轮次才能给被挤出去的轮次做摘要；先裁剪再摘要等于让它们彻底消失。
-        val maxStudent = TutorRespondInput.MAX_STUDENT_MESSAGE_CHARS
+    fun theExchangeListUsedForPromptingIsNotTrimmed() {
+        // 客户端不再按条数/字符裁剪历史；装配器看到的轮次与模型看到的应是同一份。
+        val maxStudent = 20_000
         val messages = buildList {
-            repeat(TutorRespondInput.MAX_PRIOR_MESSAGES + 2) { index ->
+            repeat(20) { index ->
                 val ordinal = index * 2 + 1
                 add(student(ordinal = ordinal, body = "x".padEnd(maxStudent, 'x')))
                 add(assistant(ordinal = ordinal + 1))
             }
         }
 
-        assertEquals(TutorRespondInput.MAX_PRIOR_MESSAGES + 2, messages.toTutorChatExchanges().size)
-        assertTrue(
-            "裁剪仍然只发生在 bounded 这一层",
-            TutorContextComposer.compose(messages).recent.size <
-                messages.toTutorChatExchanges().size,
-        )
+        assertEquals(20, messages.toTutorChatExchanges().size)
+        assertEquals(20, TutorContextComposer.compose(messages).recent.size)
     }
 }

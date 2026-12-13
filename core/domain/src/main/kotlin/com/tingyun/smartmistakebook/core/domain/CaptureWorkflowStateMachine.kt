@@ -19,6 +19,15 @@ enum class CaptureFailureCode {
     STALE_RESULT,
 }
 
+/**
+ * 提交前对题图做逐字节核对时失败：文件缺失、被替换或 size/sha 不一致。
+ * 这不是可重试的并发冲突——同一张坏图重试多少次都一样，UI 要引导重新拍/选图。
+ */
+class CaptureSourceAssetUnreadableException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
 data class CaptureWorkflowState(
     val phase: CaptureWorkflowPhase = CaptureWorkflowPhase.IDLE,
     val draftId: String? = null,

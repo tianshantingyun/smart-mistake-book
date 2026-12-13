@@ -42,12 +42,10 @@ object SafeInlineMarkdown {
         return closing
     }
 
-    fun requiresPlainTextFallback(value: String): Boolean {
-        val bounded = value.take(StructuredContentLimits.MAX_TEXT_CHARS)
-        return html.containsMatchIn(bounded) ||
-            activeScheme.containsMatchIn(bounded) ||
-            remoteImage.containsMatchIn(bounded)
-    }
+    fun requiresPlainTextFallback(value: String): Boolean =
+        html.containsMatchIn(value) ||
+            activeScheme.containsMatchIn(value) ||
+            remoteImage.containsMatchIn(value)
 
     fun parse(value: String): List<InlineToken> = scan(
         value = value,
@@ -65,7 +63,8 @@ object SafeInlineMarkdown {
     )
 
     private fun scan(value: String, tolerateUnclosedTail: Boolean): List<InlineToken> {
-        val bounded = stripControlCharacters(value.take(StructuredContentLimits.MAX_TEXT_CHARS))
+        // 自由正文不再按 8k 截断：模型回复可以完整渲染，只有控制字符仍被剥离。
+        val bounded = stripControlCharacters(value)
         if (requiresPlainTextFallback(bounded)) return plainTextTokens(bounded)
 
         val tokens = mutableListOf<InlineToken>()
@@ -166,9 +165,7 @@ object SafeInlineMarkdown {
     private enum class MarkerKind { EMPHASIS, CODE, FORMULA }
 
     fun literal(value: String): String {
-        val bounded = stripControlCharacters(
-            value.take(StructuredContentLimits.MAX_TEXT_CHARS),
-        )
+        val bounded = stripControlCharacters(value)
             .replace('*', '＊')
             .replace('`', '｀')
             .replace('$', '＄')

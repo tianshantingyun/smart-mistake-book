@@ -6,7 +6,6 @@ import com.tingyun.smartmistakebook.core.domain.TutorMessageRole
 import com.tingyun.smartmistakebook.core.domain.TutorMessageStatus
 import com.tingyun.smartmistakebook.core.model.TutorChatHistoryEntry
 import com.tingyun.smartmistakebook.core.model.TutorLobbyInput
-import com.tingyun.smartmistakebook.core.model.TutorRespondInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,19 +68,13 @@ class TutorLobbyHistoryTest {
     private fun ordinals(history: List<TutorChatHistoryEntry>) =
         history.map { entry -> entry.studentMessage.take(2) }
 
-    /** Each exchange is 12000 characters, so two of them exactly fill the budget. */
-    private fun halfBudgetExchange(ordinal: Int): List<TutorMessage> {
-        val student = TutorRespondInput.MAX_STUDENT_MESSAGE_CHARS
-        return exchangeOf(
-            ordinal = ordinal,
-            studentChars = student,
-            assistantChars = TutorRespondInput.MAX_PRIOR_MESSAGE_CHARS / 2 - student,
-        )
-    }
+    /** A deliberately large exchange; the client no longer caps aggregate history. */
+    private fun halfBudgetExchange(ordinal: Int): List<TutorMessage> =
+        exchangeOf(ordinal = ordinal, studentChars = 20_000, assistantChars = 20_000)
 
     @Test
-    fun `an over-budget conversation still builds a lobby input`() {
-        // Three 12000-character exchanges: 36000 characters against a 24000 budget.
+    fun `a long conversation still builds a lobby input`() {
+        // Three 40k-character exchanges: 120k characters used to be over budget.
         val messages = (1..3).flatMap(::halfBudgetExchange)
 
         val history = TutorContextComposer.compose(messages).recent
@@ -98,17 +91,17 @@ class TutorLobbyHistoryTest {
     }
 
     @Test
-    fun `the trim drops the oldest exchange and keeps chronological order`() {
+    fun `every exchange is kept and stays in chronological order`() {
         val messages = (1..3).flatMap(::halfBudgetExchange)
 
         val history = TutorContextComposer.compose(messages).recent
 
-        assertEquals(2, history.size)
-        assertEquals(listOf("s3", "s5"), ordinals(history))
+        assertEquals(3, history.size)
+        assertEquals(listOf("s1", "s3", "s5"), ordinals(history))
     }
 
     @Test
-    fun `a conversation at the character budget is carried whole`() {
+    fun `a long conversation is carried whole`() {
         val messages = (1..2).flatMap(::halfBudgetExchange)
 
         val history = TutorContextComposer.compose(messages).recent

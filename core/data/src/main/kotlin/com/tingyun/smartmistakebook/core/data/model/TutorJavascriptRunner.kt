@@ -88,8 +88,11 @@ internal suspend fun runTutorJavascript(
                     }
                     val value = payload["value"]?.toString()
                         ?: return failure("JAVASCRIPT_INVALID_PROGRAM", "JavaScript 必须显式返回 JSON 值。")
-                    if (value.length > 6_000) {
-                        return failure("JAVASCRIPT_OUTPUT_OVER_BUDGET", "JavaScript 返回 JSON 超过 6000 字符上限。")
+                    if (value.length > com.tingyun.smartmistakebook.core.model.MODEL_TEXT_OOM_GUARD_CHARS) {
+                        return failure(
+                            "JAVASCRIPT_OUTPUT_OVER_BUDGET",
+                            "JavaScript 返回 JSON 超过防 OOM 字符串上限。",
+                        )
                     }
                     val updated = payload["stateUpdated"]?.jsonPrimitive?.booleanOrNull == true
                     val nextState = if (updated) payload["state"]?.toString()

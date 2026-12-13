@@ -336,7 +336,7 @@ class TutorTasksTest {
     }
 
     @Test
-    fun tutorResponseTextHistoryAndMoveBudgetsAreStrict() {
+    fun tutorResponseKeepsLongHistoryAndStillRejectsUnsafeText() {
         assertTrue(
             runCatching {
                 respondInput().copy(
@@ -344,26 +344,28 @@ class TutorTasksTest {
                 )
             }.isFailure,
         )
+        // 不再有 8 条/24k 的历史预算：50 轮也原样接受。
         assertTrue(
             runCatching {
                 respondInput().copy(
-                    priorMessages = List(TutorRespondInput.MAX_PRIOR_MESSAGES + 1) {
+                    priorMessages = List(50) {
                         TutorChatHistoryEntry("为什么？", "仍然只解释当前题。")
                     },
                 )
-            }.isFailure,
+            }.isSuccess,
         )
+        // 两条 20k 的完整回复合计 40k，超过旧 24k 预算；现在必须接受。
         assertTrue(
             runCatching {
                 respondInput().copy(
                     priorMessages = List(2) {
                         TutorChatHistoryEntry(
-                            studentMessage = "问".repeat(TutorRespondInput.MAX_STUDENT_MESSAGE_CHARS),
-                            assistantMarkdown = "解".repeat(TutorRespondOutput.MAX_MESSAGE_MARKDOWN_CHARS),
+                            studentMessage = "问".repeat(20_000),
+                            assistantMarkdown = "解".repeat(20_000),
                         )
                     },
                 )
-            }.isFailure,
+            }.isSuccess,
         )
         assertTrue(
             runCatching { respondOutput().copy(messageMarkdown = "`不允许的代码`") }.isFailure,
@@ -507,27 +509,27 @@ class TutorTasksTest {
                 input().copy(priorCycleStudentMessages = listOf("不应出现在第一轮"))
             }.isFailure,
         )
+        // 旧 8 条计数预算已删除：50 条较早学生消息必须接受。
         assertTrue(
             runCatching {
                 input().copy(
                     cycleOrdinal = 2,
                     priorConversationMemory = memory,
-                    priorCycleStudentMessages = List(
-                        TutorPlanInput.MAX_PRIOR_CYCLE_STUDENT_MESSAGES + 1,
-                    ) { "卡点-$it" },
+                    priorCycleStudentMessages = List(50) { "卡点-$it" },
                 )
-            }.isFailure,
+            }.isSuccess,
         )
+        // 旧 6k 合计预算已删除：6 条 20k 消息必须接受。
         assertTrue(
             runCatching {
                 input().copy(
                     cycleOrdinal = 2,
                     priorConversationMemory = memory,
                     priorCycleStudentMessages = List(6) {
-                        "问".repeat(TutorRespondInput.MAX_STUDENT_MESSAGE_CHARS)
+                        "问".repeat(20_000)
                     },
                 )
-            }.isFailure,
+            }.isSuccess,
         )
     }
 

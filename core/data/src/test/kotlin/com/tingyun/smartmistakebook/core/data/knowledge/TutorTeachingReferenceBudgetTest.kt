@@ -121,11 +121,10 @@ class TutorTeachingReferenceBudgetTest {
     }
 
     @Test
-    fun `字符预算是唯一约束，装不下的材料不进结果`() {
-        val cap = TutorPlanInput.MAX_TEACHING_REFERENCE_MARKDOWN_CHARS
-        // 三字段各 8 字，总长 = contentChars + 24；big 吃掉 19994，只剩 6 < small 的 100。
+    fun `不再用客户端字符预算挤掉材料`() {
+        // 旧 20k 总预算会让 big 吃掉几乎全部额度、把 small 挤掉；客户端不再设总预算。
         val materials = listOf(
-            material("big", "MISCONCEPTION_GUIDE", contentChars = cap - 30),
+            material("big", "MISCONCEPTION_GUIDE", contentChars = 30_000),
             material("small", "CONCEPT_EXPLANATION", contentChars = 76),
         )
         val bindings = listOf(binding("big", "node-a"), binding("small", "node-a"))
@@ -137,12 +136,8 @@ class TutorTeachingReferenceBudgetTest {
             bindings = bindings,
         )
 
-        assertEquals(
-            "条数不再设限，但预算仍是硬约束——否则'任意召回'会变成无界提示词",
-            1,
-            selected.size,
-        )
-        assertEquals("big", selected.single().materialId)
+        assertEquals(2, selected.size)
+        assertEquals(setOf("big", "small"), selected.map { it.materialId }.toSet())
     }
 
     @Test

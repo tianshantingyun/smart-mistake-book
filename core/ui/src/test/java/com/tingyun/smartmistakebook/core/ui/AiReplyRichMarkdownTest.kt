@@ -48,6 +48,15 @@ class AiReplyRichMarkdownTest {
     }
 
     @Test
+    fun longMarkdownStaysOnTheRichTextPath() {
+        // 旧逻辑：>8k 就降级到 SafeMarkdownText，而那条路径会 take(8000) 静默切掉后半段。
+        val long = buildString {
+            repeat(1_500) { index -> append("第${index}段：这是一段完整讲解。\n\n") }
+        }
+        assertTrue("长回复必须继续走完整 Markdown 渲染", shouldUseRichTextMarkdown(long))
+    }
+
+    @Test
     fun richTextFallsBackForBlank() {
         assertFalse(shouldUseRichTextMarkdown(""))
         assertFalse(shouldUseRichTextMarkdown("   "))

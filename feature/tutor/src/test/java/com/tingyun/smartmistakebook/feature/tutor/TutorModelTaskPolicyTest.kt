@@ -892,6 +892,9 @@ class TutorModelTaskPolicyTest {
             "Respond 应声明 T4(NOTEBOOK_WRITE)——模型可申请，但授权层要求 explicitActionRequest 确认门",
             TutorToolName.NOTEBOOK_WRITE in input.toolDeclarations,
         )
+        // 讲题后续轮与 Plan/大厅同一工具面：旧列表漏了 RUN_JAVASCRIPT、
+        // APP_CONTEXT、SELECT_QUESTION、READ_FIGURE，模型在 Respond 轮根本看不到它们。
+        assertEquals(TUTOR_TOOL_DECLARATIONS.toList(), input.toolDeclarations)
     }
 
     @Test

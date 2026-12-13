@@ -162,6 +162,12 @@ class VisualJsClientEngine(private val context: Context) : VisualExecutionEngine
     override suspend fun execute(request: VisualExecutionRequest): VisualExecutionResult =
         withContext(Dispatchers.IO) { executeOffMainThread(request) }
 
+    /**
+     * 当前引擎是否仍可能执行：未 close、未在第二次死亡后锁存 unavailable。
+     * 能力快照用它决定是否继续广告 RUN_JAVASCRIPT/GENERATE_FIGURE(JS)。
+     */
+    fun isAvailable(): Boolean = !closed.get() && !unavailable
+
     private suspend fun executeOffMainThread(
         request: VisualExecutionRequest,
     ): VisualExecutionResult {

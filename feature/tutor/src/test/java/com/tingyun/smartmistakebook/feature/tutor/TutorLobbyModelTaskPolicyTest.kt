@@ -29,7 +29,8 @@ class TutorLobbyModelTaskPolicyTest {
 
         assertEquals(4, input.messageOrdinal)
         assertEquals("帮我看看最近的函数错题", input.studentMessage)
-        assertEquals(8, input.priorMessages.size)
+        // 不再 takeLast(8)：大厅历史全量进入请求。
+        assertEquals(10, input.priorMessages.size)
         assertEquals(setOf(ModelTaskKind.TUTOR_LOBBY), request.egressManifest?.authorizedTaskKinds)
         assertEquals(
             ModelEgressManifest.TUTOR_LOBBY_DISCLOSURE,

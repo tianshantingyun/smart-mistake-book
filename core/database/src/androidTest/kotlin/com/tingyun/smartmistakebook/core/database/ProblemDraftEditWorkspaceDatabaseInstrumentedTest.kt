@@ -92,6 +92,67 @@ class ProblemDraftEditWorkspaceDatabaseInstrumentedTest {
     }
 
     @Test
+    fun multiPageDraftAcceptsEvidenceFromEveryPage() = runBlocking {
+        val draft = store.createProblemDraft(createCommand()).draft
+        val pageTwo = CanonicalSourceAssetRecord(
+            sourceAssetId = "asset-page-2",
+            contentSha256 = "b".repeat(64),
+            relativePath = "source-assets/${"b".repeat(64)}.jpg",
+            mimeType = "image/jpeg",
+            byteSize = 2_048,
+            width = 1_200,
+            height = 1_600,
+            sourceType = StudyDbValue.SourceAssetType.PHOTO_PICKER,
+            createdAtEpochMillis = 1_100,
+        )
+        store.appendProblemDraftSourceAsset(
+            AppendProblemDraftSourceAssetCommand(
+                draftId = draft.draftId,
+                expectedRevisionNumber = draft.currentRevision.revisionNumber,
+                expectedSourceAssetCount = 1,
+                sourceAsset = pageTwo,
+                appendedAtEpochMillis = 1_100,
+            ),
+        )
+
+        val base = workspace(draft, "两页题")
+        val pageTwoBlock = ContentBlock.Paragraph("stem-2", "第二页的题面")
+        val pageOneEvidence = base.workingDocument.blockEvidence.single()
+        val multiPage = base.copy(
+            workingDocument = base.workingDocument.copy(
+                document = base.workingDocument.document.copy(
+                    blocks = base.workingDocument.document.blocks + pageTwoBlock,
+                ),
+                blockEvidence = listOf(
+                    pageOneEvidence,
+                    pageOneEvidence.copy(
+                        blockId = "stem-2",
+                        sourceAssetId = pageTwo.sourceAssetId,
+                    ),
+                ),
+            ),
+        )
+
+        // 旧规则要求所有证据都等于第 0 页资产；补拍页的保存会必冲突。
+        val saved = store.saveProblemDraftEditWorkspace(
+            saveCommand(
+                draft = draft,
+                workspace = multiPage,
+                expectedVersion = 0,
+                expectedFingerprint = null,
+                updatedAtEpochMillis = 2_000,
+            ),
+        )
+
+        assertTrue(saved.created)
+        assertEquals(
+            setOf(checkNotNull(draft.sourceAsset).sourceAssetId, pageTwo.sourceAssetId),
+            store.readProblemDraft(draft.draftId)?.sourceAssets
+                ?.map { it.sourceAsset.sourceAssetId }?.toSet(),
+        )
+    }
+
+    @Test
     fun concurrentDifferentPayloadsConflictWhileWinnerReplayIsIdempotent() = runBlocking {
         val draft = store.createProblemDraft(createCommand()).draft
         val initial = store.saveProblemDraftEditWorkspace(

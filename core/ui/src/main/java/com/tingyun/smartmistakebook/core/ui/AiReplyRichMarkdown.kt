@@ -22,7 +22,6 @@ import com.halilibo.richtext.ui.RichTextStyle
 import com.halilibo.richtext.ui.material3.SetupMaterial3RichText
 import com.halilibo.richtext.ui.string.RichTextStringStyle
 import com.tingyun.smartmistakebook.core.model.SafeInlineMarkdown
-import com.tingyun.smartmistakebook.core.model.StructuredContentLimits
 
 /**
  * 终稿块级渲染的 fail-closed 判定：只有不含任何 HTML/active scheme/远程图片/裸 URL 的标记，
@@ -32,7 +31,8 @@ import com.tingyun.smartmistakebook.core.model.StructuredContentLimits
  */
 internal fun shouldUseRichTextMarkdown(markdown: String): Boolean {
     if (markdown.isBlank()) return false
-    if (markdown.length > StructuredContentLimits.MAX_TEXT_CHARS) return false
+    // 长消息不再降级到 SafeMarkdownText：那条路径会 take(8k) 静默切掉后半段。
+    // 长度不是安全信号；HTML/active scheme/裸 URL 才是。
     if (SafeInlineMarkdown.BARE_URL.containsMatchIn(markdown)) return false
     return !SafeInlineMarkdown.requiresPlainTextFallback(markdown)
 }

@@ -161,11 +161,14 @@ class TutorToolTraceTest {
                 errorKind = "rejected:EVIDENCE_BELOW_CONFIDENCE_$index",
             )
         }
-        val encoded = requireNotNull(encodeTutorTurnToolTrace(TutorTurnToolTrace(entries = entries)))
+        // 默认上限已是防 OOM 的 1M；这里显式传一个小上限，继续钉住"超限要丢尾并说出来"。
+        val encoded = requireNotNull(
+            encodeTutorTurnToolTrace(TutorTurnToolTrace(entries = entries), maxChars = 8_192),
+        )
 
         assertTrue(
             "编码结果必须落在上限内：${encoded.length}",
-            encoded.length <= TUTOR_TOOL_TRACE_MAX_CHARS,
+            encoded.length <= 8_192,
         )
         val decoded = requireNotNull(decodeTutorTurnToolTrace(encoded))
         assertTrue("尾部条目应被丢掉", decoded.entries.size < entries.size)

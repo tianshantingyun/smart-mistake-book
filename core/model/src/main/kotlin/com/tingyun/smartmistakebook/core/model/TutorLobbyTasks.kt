@@ -133,14 +133,6 @@ data class TutorLobbyInput(
         ) {
             "Tutor lobby must not disclose the same image twice in one message"
         }
-        require(priorMessages.size <= TutorRespondInput.MAX_PRIOR_MESSAGES) {
-            "Tutor lobby contains too many prior messages"
-        }
-        require(
-            priorMessages.sumOf { message ->
-                message.studentMessage.length + message.assistantMarkdown.length
-            } <= TutorRespondInput.MAX_PRIOR_MESSAGE_CHARS,
-        ) { "Tutor lobby prior messages exceed their text budget" }
         priorDigest?.requireSafeModelText(
             "Tutor lobby prior digest",
             TutorRespondInput.MAX_PRIOR_DIGEST_CHARS,
@@ -187,8 +179,6 @@ data class TutorLobbyInput(
 
     companion object {
         const val MAX_STUDENT_MESSAGE_CHARS = TutorRespondInput.MAX_STUDENT_MESSAGE_CHARS
-        const val MAX_PRIOR_MESSAGES = TutorRespondInput.MAX_PRIOR_MESSAGES
-        const val MAX_PRIOR_MESSAGE_CHARS = TutorRespondInput.MAX_PRIOR_MESSAGE_CHARS
 
         /**
          * 一次回喂带几条裁决结果：确认卡是给学生看的**一张**卡，回喂的是"上一轮那几张"，
