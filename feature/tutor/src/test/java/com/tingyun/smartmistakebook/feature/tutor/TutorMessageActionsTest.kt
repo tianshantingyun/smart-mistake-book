@@ -139,7 +139,10 @@ class TutorMessageActionsTest {
             .withLive(ModelLiveText(ModelLiveKind.ANSWER, ""))
             .withLive(ModelLiveText(ModelLiveKind.TOOL, "我先查一下错题本"))
 
-        assertFalse(moved.hasAnswer)
+        // 正文仍然被撤回成空串（界面不渲染正文）；但"曾经开始写过"保持为真，
+        // 这样思考卡不会在工具轮重新展开——旧断言把两者混成同一个布尔，导致每轮闪一次。
+        assertTrue(moved.hasAnswer)
+        assertEquals("", moved.answer)
         assertEquals("我先查一下错题本", moved.toolNote)
         assertEquals("我先查一下错题本", moved.toolTraceDisplay?.headline)
         assertNull("工具行不再进思考卡", moved.thinkingText)

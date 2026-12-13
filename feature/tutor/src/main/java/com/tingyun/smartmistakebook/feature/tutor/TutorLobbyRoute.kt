@@ -317,7 +317,6 @@ internal fun TutorLobbyRoute(
                 state.tasks.lastOrNull()?.stateVersion,
                 state.notebookLookupRequested,
                 state.error,
-                state.liveTurn,
             ),
         ) {
             // 整条会话都列出来（B6）：长会话里前面的轮次不能被静默截掉——学生往上翻，

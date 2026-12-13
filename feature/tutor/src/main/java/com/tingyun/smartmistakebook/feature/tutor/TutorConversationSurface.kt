@@ -4,8 +4,10 @@ import com.tingyun.smartmistakebook.core.ui.claudeSurfaceShadow
 import com.tingyun.smartmistakebook.core.ui.ClaudeSurfaceDepth
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import com.tingyun.smartmistakebook.core.domain.ModelTaskRepository
 import com.tingyun.smartmistakebook.core.model.ModelLiveKind
 import com.tingyun.smartmistakebook.core.model.ModelLiveText
+import kotlinx.coroutines.isActive
 import com.tingyun.smartmistakebook.core.model.ModelTaskSnapshot
 import com.tingyun.smartmistakebook.core.model.ModelTaskStatus
 import com.tingyun.smartmistakebook.core.model.TutorLobbyInput
@@ -135,9 +138,12 @@ internal data class TutorLiveTurn(
     val thinkingText: String?
         get() = thinking?.takeIf(String::isNotBlank)
 
-    /** 回答是否已经开始写：一开始写，思考卡就从"正在思考…"收起。 */
+    /**
+     * 回答是否**曾经**开始写：一旦收到过 ANSWER 帧，即使工具轮把它撤回成空串，
+     * 思考卡也保持收起。用"当前非空"会在每个工具轮重新展开/收起一次（200ms 动画闪烁）。
+     */
     val hasAnswer: Boolean
-        get() = !answer.isNullOrBlank()
+        get() = answer != null
 
     /**
      * 实时那一轮的工具小字：有痕迹就用痕迹（含明细），痕迹还没到时用流里的那句文本
@@ -342,6 +348,7 @@ internal fun TutorLiveTurnBlock(
         ThinkingCollapsibleCard(
             thinkingMarkdown = thinkingText,
             thinking = !turn.hasAnswer,
+            stateKey = "tutor_live_thinking",
         )
         // 工具痕迹**单独一行**（B1）：不混进思考卡，点开可看明细。它比回答先出现、随流更新。
         TutorToolTraceLine(
@@ -448,6 +455,7 @@ internal fun TutorTurnFailureCard(
 
 /** 贴尾滚动最多试几次：估算落点修正一次即可到位，上限只为不在这里死循环。 */
 private const val TUTOR_TAIL_FOLLOW_ATTEMPTS = 3
+private const val TUTOR_TAIL_FOLLOW_ANIMATION_MILLIS = 110
 
 /**
  * 这个列表是不是**真的**在末尾（D6）。
@@ -480,13 +488,27 @@ private suspend fun followTutorTail(listState: LazyListState) {
     repeat(TUTOR_TAIL_FOLLOW_ATTEMPTS) {
         val itemCount = snapshotFlow { listState.layoutInfo.totalItemsCount }
             .first { it > 0 }
-        listState.scrollToItem(itemCount - 1)
-        withFrameNanos { }
+        val before = listState.layoutInfo
+        val lastBefore = before.visibleItemsInfo.lastOrNull()
+        // 末条已经组合且可见时，不要每 120ms 再 scrollToItem 一次——那会把正在长高的
+        // 流式正文硬跳到底，再被下一帧裁掉。只对真实剩余距离做一小段动画。
+        if (lastBefore?.index != itemCount - 1) {
+            listState.scrollToItem(itemCount - 1)
+            withFrameNanos { }
+        }
         val layout = listState.layoutInfo
         val last = layout.visibleItemsInfo.lastOrNull()
         if (last?.index == itemCount - 1) {
             val remaining = last.offset + last.size - layout.viewportEndOffset + layout.afterContentPadding
-            if (remaining > 0) listState.scrollBy(remaining.toFloat())
+            if (remaining > 0) {
+                listState.animateScrollBy(
+                    value = remaining.toFloat(),
+                    animationSpec = tween(
+                        durationMillis = TUTOR_TAIL_FOLLOW_ANIMATION_MILLIS,
+                        easing = LinearOutSlowInEasing,
+                    ),
+                )
+            }
         }
         if (listState.isAtTail()) return
     }
@@ -573,6 +595,41 @@ internal fun TutorConversationFrame(
         initialTailPositioned = true
         if (forceFollowToken != null) handledForceToken = forceFollowToken
         if (blockAutoFollowToken != null) handledBlockToken = blockAutoFollowToken
+    }
+    // 在途文本增长时的贴尾：不再把 liveTurn 放进 autoScrollVersion 每 120ms 重启一次
+    // scrollToItem，而是每帧吃掉剩余距离的一小段。正文/思考卡按帧长高，列表就按帧被推上去，
+    // 不会出现"跳一下、停一帧、再跳一下"。
+    LaunchedEffect(
+        listState,
+        liveTurn != null,
+        followsTail,
+        initialTailPositioned,
+        userDragging,
+        autoFollowEnabled,
+        viewportHeightPx,
+    ) {
+        if (
+            !autoFollowEnabled ||
+            liveTurn == null ||
+            !followsTail ||
+            !initialTailPositioned ||
+            userDragging
+        ) {
+            return@LaunchedEffect
+        }
+        val maxStep = with(density) { 24.dp.toPx() }
+        while (isActive) {
+            withFrameNanos { }
+            if (userDragging || listState.isScrollInProgress) continue
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull() ?: continue
+            if (last.index != layout.totalItemsCount - 1) continue
+            val remaining = last.offset + last.size -
+                layout.viewportEndOffset + layout.afterContentPadding
+            if (remaining > 0) {
+                listState.scrollBy((remaining * 0.18f).coerceAtMost(maxStep))
+            }
+        }
     }
 
     val coroutineScope = rememberCoroutineScope()

@@ -55,13 +55,18 @@ fun ThinkingCollapsibleCard(
     modifier: Modifier = Modifier,
     thinking: Boolean = false,
     color: Color = InkSecondary,
+    /**
+     * 展开状态的稳定身份。不要传会随文本增长的 key（旧实现传 hashCode，每个 token 都会把
+     * 用户手动收起的状态重置回 thinking）。
+     */
+    stateKey: Any? = null,
 ) {
     if (!shouldShowThinkingCard(thinkingMarkdown, thinking)) return
 
     // 生成中自动展开：学生实时看到思考与工具调用的流式过程；答案落地后自动收起成一组。
-    // 同一列表里每一张卡都有独立状态：不带 key 的 rememberSaveable 会在列表项之间串状态，
-    // 学生展开过一条之后，完成态的卡会被恢复成展开（看起来"收不到一行"）。
-    var expanded by rememberSaveable(thinkingMarkdown?.hashCode()) { mutableStateOf(thinking) }
+    // 同一列表里每一张卡都有独立状态：用稳定的卡身份（live 卡固定串 / 消息 testTag）而不是
+    // 会随文本变化的 hashCode。
+    var expanded by rememberSaveable(stateKey ?: "thinking") { mutableStateOf(thinking) }
     LaunchedEffect(thinking) {
         expanded = thinking
     }
@@ -112,14 +117,29 @@ fun ThinkingCollapsibleCard(
         ) {
             Column {
             PaperDivider(color = Divider)
-            SafeMarkdownText(
-                markdown = thinkingBody.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkSecondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-            )
+            if (thinking) {
+                // 流式思考链是纯文本的连续水位 + 水边渐隐；不再每个 token 重跑完整 Markdown。
+                // 未闭合的 ** / $ 不会先以字面量出现再变样式，也不会每帧重建整段 AnnotatedString。
+                StreamingRevealText(
+                    text = thinkingBody.orEmpty(),
+                    streaming = true,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                )
+            } else {
+                // 思考结束：完整 Markdown 只解析这一次。
+                SafeMarkdownText(
+                    markdown = thinkingBody.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                )
+            }
             }
         }
     }

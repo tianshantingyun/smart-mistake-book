@@ -3,21 +3,20 @@ package com.tingyun.smartmistakebook.core.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import com.tingyun.smartmistakebook.core.model.takeBudgetChars
+import kotlin.math.roundToInt
 
 internal fun tutorStreamingDisplayText(markdown: String): String {
+    // 快速路径：绝大多数正文没有配图/思考题标记。旧的实现每帧为每个块新建 commonmark
+    // Parser，正常正文也跟着全量解析；这里先把不需要解析的文本直接返回。
+    if (!markdown.contains("[[figure:") && !markdown.contains("[[question]]")) return markdown
     val blocks = parseTutorMessageDocument(markdown)
     if (blocks.none { it is TutorMessageBlock.Figure || it == TutorMessageBlock.Question }) return markdown
     return blocks.joinToString("\n\n") { block ->
@@ -37,41 +36,41 @@ internal fun tutorStreamingDisplayText(markdown: String): String {
  * 渲染管线会在每一帧闪出一次解析噪声；而等它闭合再整体重排又会让学生看到"跳变"。已完成块用
  * [key] 固定，字符串不再变化，Compose 可以直接跳过它们的重组。
  *
- * **匀速流动（批次 52）**：上游的增量是成串到达的（网关每 8 帧合并一次、轮询 120ms 一次），
- * 直接把新文本整体贴上去会"一段一段闪出来"。这里把目标文本当作水位，按帧把可见长度往前推：
- * 积压越多推进越快（每帧约 5%，最少 1 字、最多 24 字），积压清零后就是逐字匀速。
- * 因此上游停顿/突进不会改变学生看到的节奏。
+ * **柔和水位揭示（批次 52 后续）**：揭示水位由 [rememberStreamingReveal] 按帧连续推进，
+ * 不再以整段 markdown 为 key 重启协程；上游 120ms 的成串增量只更新目标长度，学生看到的是
+ * 一条连续的水位线，而不是"冲刺—停顿—冲刺"。
  */
 @Composable
 fun TutorStreamingReply(
     markdown: String,
     modifier: Modifier = Modifier,
 ) {
-    var revealedChars by remember { mutableIntStateOf(0) }
-    LaunchedEffect(markdown) {
-        if (revealedChars > markdown.length) revealedChars = markdown.length
-        while (revealedChars < markdown.length) {
-            val remaining = markdown.length - revealedChars
-            val step = (remaining / 20).coerceIn(1, 24)
-            revealedChars = (revealedChars + step).coerceAtMost(markdown.length)
-            delay(16L)
-        }
+    val revealed = rememberStreamingReveal(
+        target = markdown.length,
+        streaming = true,
+    )
+    val shown = remember(markdown, revealed) {
+        markdown.takeBudgetChars(revealed.roundToInt().coerceIn(0, markdown.length))
     }
-    val shown = remember(markdown, revealedChars) { markdown.take(revealedChars) }
     val blocks = remember(shown) { splitStreamingBlocks(shown) }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         blocks.completed.forEachIndexed { index, block ->
-            key(index) { TutorReplyMarkdown(tutorStreamingDisplayText(block)) }
+            key(index) {
+                val display = remember(block) { tutorStreamingDisplayText(block) }
+                TutorReplyMarkdown(display)
+            }
         }
         if (blocks.tail.isNotBlank()) {
+            val tail = remember(blocks.tail) { tutorStreamingDisplayText(blocks.tail) }
             Text(
-                text = tutorStreamingDisplayText(blocks.tail),
+                text = tail,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("tutor_streaming_tail"),
+                    .testTag("tutor_streaming_tail")
+                    .streamingWaterEdge(),
                 color = Ink,
                 style = TutorMarkdownTokens.body,
             )

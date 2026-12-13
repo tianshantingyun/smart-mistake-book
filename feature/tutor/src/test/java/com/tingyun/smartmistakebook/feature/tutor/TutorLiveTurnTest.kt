@@ -110,4 +110,15 @@ class TutorLiveTurnTest {
         assertEquals("", folded.toolNote)
         assertFalse(folded.hasAnswer)
     }
+
+    @Test
+    fun aWithdrawnEmptyAnswerStillCountsAsStarted() {
+        // 工具轮会把正文撤回成空串；思考卡不能因此重新展开。
+        assertTrue(TutorLiveTurn(answer = "").hasAnswer)
+    }
+
+    @Test
+    fun noAnswerFrameMeansTheAnswerHasNotStarted() {
+        assertFalse(TutorLiveTurn().hasAnswer)
+    }
 }

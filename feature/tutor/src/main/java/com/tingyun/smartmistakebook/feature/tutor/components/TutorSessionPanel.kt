@@ -871,7 +871,6 @@ internal fun TutorModelPanel(
             state.error,
             state.pendingRequestCards,
             state.pendingRequestDetail,
-            liveTurn,
         ),
         forceFollowToken = state.locallyStartedRequestId,
         blockAutoFollowToken = solutionExposureTracker.blockAutoFollowToken,

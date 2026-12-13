@@ -319,6 +319,7 @@ internal fun TutorSurfaceAssistantReply(
                     thinkingMarkdown = thinkingMarkdown,
                     // 终稿消息的思考卡永远不是"正在思考"：思考已经结束，头部必须是「已思考」。
                     thinking = false,
+                    stateKey = testTag,
                 )
                 TutorToolTraceLine(display = rememberTutorToolTraceDisplay(toolTraceJson))
                 TutorPrompt(text = bodyMarkdown, modifier = Modifier.fillMaxWidth())
