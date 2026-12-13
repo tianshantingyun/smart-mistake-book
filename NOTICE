@@ -1,0 +1,27 @@
+Smart Mistake Book
+Copyright (C) 2026 tianshantingyun-lab
+
+This project is licensed under the GNU Affero General Public License v3.0
+(AGPL-3.0). See LICENSE.
+
+Third-party source notice
+=========================
+
+The following source code is derived from RikkaHub:
+  https://github.com/rikkahub/rikkahub
+  Commit: 077924ae2cb4057fb8821e741bf5beb6970af5de
+  License: GNU Affero General Public License v3.0
+
+Derived files (package com.tingyun.smartmistakebook.core.data.model.rikkahub):
+  - RikkaHubSseEvent.kt
+    Source: ai/src/main/java/me/rerere/ai/provider/stream/SseEvent.kt
+  - RikkaHubChatCompletionsContent.kt
+    Source: ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsContent.kt
+  - RikkaHubChatCompletionsStreamDecoder.kt
+    Source: ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsStreamDecoder.kt
+  - StreamChunkDecoder.kt
+    Source: ai/src/main/java/me/rerere/ai/provider/stream/StreamChunkDecoder.kt
+
+These files are adapted to this project's model types and package layout. They
+remain under AGPL-3.0; see the file headers. RikkaHub's copyright and license
+notice is retained in this NOTICE and in LICENSE.

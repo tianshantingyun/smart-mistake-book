@@ -1,5 +1,8 @@
 package com.tingyun.smartmistakebook.core.data.model
 
+import com.tingyun.smartmistakebook.core.data.model.rikkahub.RikkaHubChatCompletionsStreamDecoder
+import com.tingyun.smartmistakebook.core.data.model.rikkahub.RikkaHubDecodedToolCall
+import com.tingyun.smartmistakebook.core.data.model.rikkahub.RikkaHubSseEvent
 import com.tingyun.smartmistakebook.core.model.ModelTextBudgetExceededException
 import java.nio.charset.StandardCharsets
 import java.util.TreeMap
@@ -134,6 +137,11 @@ internal object OpenAiSse {
      * Rebuilds a non-streaming chat-completion envelope from the SSE frames, including the
      * `delta.tool_calls` increments (WG-04a).
      *
+     * 2026-12：帧解析改用 RikkaHub 的 `ChatCompletionsStreamDecoder`（见
+     * `.../model/rikkahub/`，AGPL-3.0，来源与 commit 见 NOTICE）。它补上了本项目旧解析
+     * 不认的 `choice.message` 回退与 content 块列表；工具参数/终态仍走本对象更严格的
+     * fail-closed 校验（indices 连续、参数单个 JSON、字节预算、终态必须是 tool_calls）。
+     *
      * Until this aggregation existed the reconstructed message carried only `content`, so a
      * streaming tool round silently lost every native call and the tool loop never ran. The gate is
      * fail-closed:
@@ -154,50 +162,55 @@ internal object OpenAiSse {
      *   never a "complete" partial reply.
      */
     fun reconstructedChatCompletion(rawSse: String): String {
-        val accumulator = ToolCallAccumulator()
+        val decoder = RikkaHubChatCompletionsStreamDecoder()
         val content = StringBuilder()
         var finishReason: String? = null
-        var terminalDeclared = false
         var sawDone = false
+        var decodedToolCalls: List<RikkaHubDecodedToolCall> = emptyList()
         for (block in eventDataBlocksTerminated(rawSse)) {
-            if (block == DONE_BLOCK) {
-                sawDone = true
-                break
-            }
             if (block.isBlank()) continue
-            val choice = choiceOf(block) ?: continue
-            val delta = choice["delta"]
-            if (delta != null && delta !is JsonNull) {
-                val deltaObject = delta as? JsonObject
-                    ?: throw InvalidModelResponseException("streamed delta is not a JSON object")
-                val toolCallDelta = deltaObject["tool_calls"]
-                if (terminalDeclared && toolCallDelta != null && toolCallDelta !is JsonNull) {
-                    val late = toolCallDelta as? JsonArray
-                        ?: throw InvalidModelResponseException(
-                            "tool_calls delta is not an array",
-                        )
-                    if (late.isNotEmpty()) {
-                        throw InvalidModelResponseException(
-                            "streamed tool call fragments arrived after the terminal frame",
-                        )
-                    }
-                }
-                (deltaObject["content"] as? JsonPrimitive)?.contentOrNull?.let { content.append(it) }
-                accumulator.acceptDelta(toolCallDelta)
-            }
-            val reason = choice["finish_reason"].finishReasonOrNull()
-            if (reason != null) {
+            val frame = decoder.accept(RikkaHubSseEvent(data = block))
+            content.append(frame.content)
+            if (frame.toolCalls.isNotEmpty()) decodedToolCalls = frame.toolCalls
+            frame.finishReason?.let { reason ->
                 if (finishReason != null && finishReason != reason) {
                     throw InvalidModelResponseException(
                         "streamed reply declared conflicting finish_reason values",
                     )
                 }
                 finishReason = reason
-                terminalDeclared = true
+            }
+            if (frame.completed) {
+                sawDone = true
+                break
             }
         }
 
-        if (accumulator.hasCalls()) {
+        if (decodedToolCalls.isNotEmpty()) {
+            // RikkaHub 的 decoder 只负责把增量拼起来；可执行性仍由项目侧 fail-closed 的
+            // ToolCallAccumulator 判定（indices 连续、参数是单个 JSON、字节预算、终态必须
+            // 是 tool_calls）。
+            val accumulator = ToolCallAccumulator()
+            accumulator.acceptDelta(
+                buildJsonArray {
+                    decodedToolCalls.forEach { call ->
+                        add(
+                            buildJsonObject {
+                                put("index", call.index)
+                                put("id", call.id)
+                                put("type", "function")
+                                put(
+                                    "function",
+                                    buildJsonObject {
+                                        put("name", call.name)
+                                        put("arguments", call.arguments)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
             val toolCalls = accumulator.toWireCalls(finishReason)
             return reconstructedBody(content.toString(), finishReason, toolCalls)
         }
