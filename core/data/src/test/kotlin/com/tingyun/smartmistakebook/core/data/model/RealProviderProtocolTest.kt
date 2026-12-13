@@ -42,6 +42,26 @@ import java.util.concurrent.TimeUnit
 class RealProviderProtocolTest {
 
     @Test
+    fun deepSeekTutorRequestGetsTheLargeProviderCeilingInsteadOfItsLowDefault() {
+        val body = OpenAiModelProtocol.requestBody(
+            modelId = "deepseek-chat",
+            input = TutorLobbyInput(
+                conversationId = "conv-deepseek",
+                messageOrdinal = 1,
+                studentMessage = "这道数学题怎么做？",
+                priorMessages = emptyList(),
+            ),
+            images = emptyList(),
+            stream = false,
+            enableNativeTools = false,
+        )
+
+        // DeepSeek 不传 max_tokens 会退回 4K/8K；16K 又不够长。这里显式给 128K，
+        // 仍由 Provider 的模型/上下文硬上限兜底。
+        assertTrue(body, body.contains("\"max_tokens\":128000"))
+    }
+
+    @Test
     fun tutorLobbyFlow_sendsTextOnly_noImagesInBody() {
         MockWebServer().use { server ->
             server.enqueue(
